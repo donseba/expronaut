@@ -21,6 +21,7 @@ const (
 	TokenTypeArrayStart         TokenType = "ARRAY_START"
 	TokenTypeArrayEnd           TokenType = "ARRAY_END"
 	TokenTypeComma              TokenType = "COMMA"
+	TokenTypeColon              TokenType = "COLON"
 	TokenTypeAnd                TokenType = "AND"
 	TokenTypeOr                 TokenType = "OR"
 	TokenTypePlus               TokenType = "PLUS"
@@ -140,7 +141,7 @@ func (l *Lexer) illegalToken() Token {
 	}
 
 	literal := l.input[pos : pos+size]
-	l.errors = append(l.errors, fmt.Errorf("unexpected character %q at offset %d", literal, pos))
+	l.errors = append(l.errors, newErrorAt(CodeUnexpectedCharacter, pos, literal, "unexpected character %q at offset %d", literal, pos))
 
 	return Token{Type: TokenTypeIllegal, Literal: literal}
 }
@@ -184,6 +185,8 @@ func (l *Lexer) scanToken() Token {
 		tok = newToken(TokenTypeModulo, l.ch)
 	case ',':
 		tok = newToken(TokenTypeComma, l.ch)
+	case ':':
+		tok = newToken(TokenTypeColon, l.ch)
 	case '[':
 		tok = newToken(TokenTypeArrayStart, l.ch)
 	case ']':
@@ -421,7 +424,7 @@ func (l *Lexer) readString() Token {
 	for {
 		l.readChar()
 		if l.position >= len(l.input) {
-			l.errors = append(l.errors, fmt.Errorf("unterminated string at offset %d", start))
+			l.errors = append(l.errors, newErrorAt(CodeUnterminatedString, start, "", "unterminated string at offset %d", start))
 			return Token{Type: TokenTypeIllegal, Literal: l.input[start:]}
 		}
 		if l.ch == quote {

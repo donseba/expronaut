@@ -18,6 +18,9 @@ func regressionContext() context.Context {
 		"none": nil,
 		"list": []any{1, 2, 3},
 		"loop": "map(any[_x], _x)",
+		"A1":   4,
+		"B1":   0,
+		"B2":   2.5,
 	})
 }
 
@@ -321,6 +324,8 @@ func FuzzEvaluate(f *testing.F) {
 		`reduce(list, "add", 10)`,
 		`slice(sort(list), 0, 2)`,
 		"unique(any[1, 'a', `b`, true])",
+		`if(A1 > 1, A1 / B1, mean(A1:B3))`,
+		`sum(a1:zzz999)`, `A1:`, `if(`,
 		`diffdate(date("2024-01-01"), date("2024-01-02"))`,
 		`(1 + 2`, `max(1`, `int[1`, `1 / 0`, `1 << -1`, `"open`, "`open", `x = 3`, ``, `)`, `1e+`, "\x00",
 	} {
