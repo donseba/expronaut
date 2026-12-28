@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-func TestBif_Ai(t *testing.T) {
-	t.Skip("not implemented")
-}
-
 func TestBif_Abs(t *testing.T) {
 	input := `abs(-5)`
 	lexer := NewLexer(input)
@@ -703,10 +699,6 @@ func TestBif_Pow(t *testing.T) {
 	if !equalNumber(out, 25) {
 		t.Errorf("expected 25, got %v", out)
 	}
-}
-
-func TestBif_Predict(t *testing.T) {
-	t.Skip("not implemented")
 }
 
 func TestBif_Pv(t *testing.T) {

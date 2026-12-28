@@ -6,7 +6,6 @@ import (
 	"crypto/sha512"
 	"errors"
 	"fmt"
-	"github.com/donseba/expronaut/llm"
 	"io"
 	"math"
 	"math/rand"
@@ -108,10 +107,6 @@ func init() {
 	// monetary functions
 	b["pv"] = b.Pv // present value of an investment at a specified rate of return
 	b["fv"] = b.Fv // future value of an investment at a specified rate of return
-
-	// AI functions
-	b["ai"] = b.Ai           // call an AI provider to generate a response
-	b["predict"] = b.Predict // predict the value of a time series
 }
 
 // maxEvaluationDepth limits how deep filter and map can be nested. Their
@@ -214,25 +209,6 @@ func (bif bif) Add(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 	return nil, unsupportedArguments("add", args)
-}
-
-// Ai Calls an AI provider to generate a response.
-func (bif bif) Ai(ctx context.Context, args ...any) (any, error) {
-	if len(args) < 2 {
-		return nil, fmt.Errorf("ai function expects two or more arguments")
-	}
-
-	llmProvider, ok := args[0].(string)
-	if !ok {
-		return nil, fmt.Errorf("ai function expects a string argument")
-	}
-
-	switch llmProvider {
-	case "gpt":
-		return llm.ChatGPT(args[1:])
-	}
-
-	return nil, fmt.Errorf("ai function does not support provider %q", llmProvider)
 }
 
 // Asin Computes the arc sine of a value; returns the angle in radians.
@@ -1032,26 +1008,6 @@ func (bif bif) Pow(ctx context.Context, args ...any) (any, error) {
 	}
 
 	return nil, unsupportedArguments("pow", args)
-}
-
-// Predict Predicts the next word in a sentence.
-func (bif bif) Predict(ctx context.Context, args ...any) (any, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("predict function expects exactly two arguments")
-	}
-
-	llmProvider, ok := args[0].(string)
-	if !ok {
-		return nil, fmt.Errorf("predict function expects a string argument")
-	}
-
-	switch llmProvider {
-	case "gpt":
-		return nil, errors.New("predict function not implemented yet")
-	default:
-		return nil, fmt.Errorf("predict function expects a string argument")
-	}
-
 }
 
 // Pv Calculates the present value of an investment at a specified rate of return.

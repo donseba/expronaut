@@ -334,11 +334,17 @@ With Expronaut, embark on a voyage where logic seamlessly melds with magic, craf
 
 Let your curiosity be your compass as you navigate through the wonders of Expronaut. Here, in the confluence of practicality and imagination, your Go projects will find their wings. The quest begins now.
 
-## what's next
-Integration with LLM's is one of the next steps, this will allow for a more dynamic and flexible way of working with expressions.
-It would be nice to do something like : 
+## Custom functions
+Add your own functions with `RegisterFunction`, for example to call an external service:
 ```go
-	input := `ai("gpt", "is the following 42?", ( 21 + 21 ) )`
+expronaut.RegisterFunction("greet", func(ctx context.Context, args ...any) (any, error) {
+	if len(args) != 1 {
+		return nil, errors.New("greet function expects a single argument")
+	}
+	return fmt.Sprintf("Hello %v", args[0]), nil
+})
+
+out, err := expronaut.Evaluate(ctx, `greet("world")`) // Hello world
 ```
 
 ## License
