@@ -11,7 +11,9 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"reflect"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -112,6 +114,43 @@ func init() {
 	b["predict"] = b.Predict // predict the value of a time series
 }
 
+// maxEvaluationDepth limits how deep filter and map can be nested. Their
+// expression can be a variable, which makes endless recursion possible.
+const maxEvaluationDepth = 50
+
+type evaluationDepthKey struct{}
+
+// nestedContext returns the context for evaluating an expression inside a function.
+func nestedContext(ctx context.Context) (context.Context, error) {
+	depth, _ := ctx.Value(evaluationDepthKey{}).(int)
+	if depth >= maxEvaluationDepth {
+		return nil, errors.New("expressions are nested too deeply")
+	}
+	return context.WithValue(ctx, evaluationDepthKey{}, depth+1), nil
+}
+
+// unsupportedArguments returns the error for arguments of a type the function can not handle.
+func unsupportedArguments(name string, args []any) error {
+	types := make([]string, len(args))
+	for i, arg := range args {
+		types[i] = fmt.Sprintf("%T", arg)
+	}
+	return fmt.Errorf("%s function does not support arguments of type (%s)", name, strings.Join(types, ", "))
+}
+
+var errDivisionByZero = errors.New("division by zero")
+
+// truncateInt converts a number to an int, discarding its fraction.
+func truncateInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case float64:
+		return int(n), true
+	}
+	return 0, false
+}
+
 // Abs Calculates the absolute value of a number.
 func (bif bif) Abs(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
@@ -120,7 +159,10 @@ func (bif bif) Abs(ctx context.Context, args ...any) (any, error) {
 
 	switch arg := args[0].(type) {
 	case int:
-		return int(math.Abs(float64(arg))), nil
+		if arg < 0 {
+			return -arg, nil
+		}
+		return arg, nil
 	case float64:
 		return math.Abs(arg), nil
 	default:
@@ -171,7 +213,7 @@ func (bif bif) Add(ctx context.Context, args ...any) (any, error) {
 			return a + b, nil
 		}
 	}
-	return nil, nil
+	return nil, unsupportedArguments("add", args)
 }
 
 // Ai Calls an AI provider to generate a response.
@@ -190,7 +232,7 @@ func (bif bif) Ai(ctx context.Context, args ...any) (any, error) {
 		return llm.ChatGPT(args[1:])
 	}
 
-	return nil, nil
+	return nil, fmt.Errorf("ai function does not support provider %q", llmProvider)
 }
 
 // Asin Computes the arc sine of a value; returns the angle in radians.
@@ -356,6 +398,9 @@ func (bif bif) Div(ctx context.Context, args ...any) (any, error) {
 	case int:
 		switch b := args[1].(type) {
 		case int:
+			if b == 0 {
+				return nil, errDivisionByZero
+			}
 			return a / b, nil
 		case float64:
 			return float64(a) / b, nil
@@ -368,7 +413,7 @@ func (bif bif) Div(ctx context.Context, args ...any) (any, error) {
 			return a / b, nil
 		}
 	}
-	return nil, nil
+	return nil, unsupportedArguments("div", args)
 }
 
 // DiffDate Calculates the difference between two dates.
@@ -389,7 +434,7 @@ func (bif bif) DiffDate(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
-	return nil, nil
+	return nil, unsupportedArguments("diffdate", args)
 }
 
 // DivInt Divides two numbers and returns an integer.
@@ -398,23 +443,17 @@ func (bif bif) DivInt(ctx context.Context, args ...any) (any, error) {
 		return nil, fmt.Errorf("div function expects exactly two arguments")
 	}
 
-	switch a := args[0].(type) {
-	case int:
-		switch b := args[1].(type) {
-		case int:
-			return a / b, nil
-		case float64:
-			return int(a) / int(b), nil
-		}
-	case float64:
-		switch b := args[1].(type) {
-		case int:
-			return int(a) / int(b), nil
-		case float64:
-			return int(a) / int(b), nil
-		}
+	a, okA := truncateInt(args[0])
+	b, okB := truncateInt(args[1])
+	if !okA || !okB {
+		return nil, unsupportedArguments("divint", args)
 	}
-	return nil, nil
+
+	if b == 0 {
+		return nil, errDivisionByZero
+	}
+
+	return a / b, nil
 }
 
 // DiffTime Calculates the difference between two times.
@@ -434,7 +473,7 @@ func (bif bif) DiffTime(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
-	return nil, nil
+	return nil, unsupportedArguments("difftime", args)
 }
 
 // Double Doubles a number.
@@ -450,7 +489,7 @@ func (bif bif) Double(ctx context.Context, args ...any) (any, error) {
 		return a * 2, nil
 	}
 
-	return nil, nil
+	return nil, unsupportedArguments("double", args)
 }
 
 // Env Retrieves an environment variable.
@@ -490,7 +529,7 @@ func (bif bif) Exp(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
-	return nil, nil
+	return nil, unsupportedArguments("exp", args)
 }
 
 // Filter Filters an array based on a condition.
@@ -509,13 +548,18 @@ func (bif bif) Filter(ctx context.Context, args ...any) (any, error) {
 		return nil, fmt.Errorf("second argument to filter must be a string expression")
 	}
 
+	ctx, err := nestedContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	var filteredArray []any
 	for _, element := range array {
 		// Prepare the context for the expression evaluation
-		ctx = SetVariables(ctx, map[string]any{"x": element})
+		itemCtx := SetVariables(ctx, map[string]any{"x": element})
 
 		// Evaluate the expression in the context of the current element
-		result, err := Evaluate(ctx, expr)
+		result, err := Evaluate(itemCtx, expr)
 		if err != nil {
 			return nil, fmt.Errorf("error evaluating expression '%s': %v", expr, err)
 		}
@@ -614,7 +658,7 @@ func (bif bif) Hypot(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
-	return nil, nil
+	return nil, unsupportedArguments("hypot", args)
 }
 
 // Len Returns the length of a string or array.
@@ -656,7 +700,7 @@ func (bif bif) Log(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
-	return nil, nil
+	return nil, unsupportedArguments("log", args)
 }
 
 // Log10 Calculates the base 10 logarithm of a number.
@@ -707,16 +751,21 @@ func (bif bif) Map(ctx context.Context, args ...any) (any, error) {
 		return nil, fmt.Errorf("second argument to map must be a string expression")
 	}
 
+	ctx, err := nestedContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	var mappedArray []any
 	for i, element := range array {
 		// Prepare the context for the expression evaluation
-		ctx = SetVariables(ctx, map[string]any{"_i": i, "_x": element})
+		itemCtx := SetVariables(ctx, map[string]any{"_i": i, "_x": element})
 
 		//// would it be logical to also pass the next element in the array?
 		//ctx = SetVariables(ctx, map[string]any{"_y": element})
 
 		// Evaluate the expression in the context of the current element
-		transformedElement, err := Evaluate(ctx, expr)
+		transformedElement, err := Evaluate(itemCtx, expr)
 		if err != nil {
 			return nil, fmt.Errorf("error evaluating expression '%s': %v", expr, err)
 		}
@@ -747,7 +796,7 @@ func (bif bif) Max(ctx context.Context, args ...any) (any, error) {
 				m = float64(a)
 			}
 		case float64:
-			if a > m {
+			if i == 0 || a > m {
 				m = a
 			}
 		default:
@@ -813,6 +862,8 @@ func (bif bif) Median(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
+	sort.Float64s(a)
+
 	return median(a)
 }
 
@@ -876,24 +927,17 @@ func (bif bif) Mod(ctx context.Context, args ...any) (any, error) {
 		return nil, fmt.Errorf("mod function expects exactly two arguments")
 	}
 
-	switch a := args[0].(type) {
-	case int:
-		switch b := args[1].(type) {
-		case int:
-			return a % b, nil
-		case float64:
-			return a % int(b), nil
-		}
-	case float64:
-		switch b := args[1].(type) {
-		case int:
-			return int(a) % b, nil
-		case float64:
-			return int(a) % int(b), nil
-		}
+	a, okA := truncateInt(args[0])
+	b, okB := truncateInt(args[1])
+	if !okA || !okB {
+		return nil, unsupportedArguments("mod", args)
 	}
 
-	return nil, nil
+	if b == 0 {
+		return nil, errDivisionByZero
+	}
+
+	return a % b, nil
 }
 
 // Mode Returns the mode of two or more numbers.
@@ -912,12 +956,11 @@ func (bif bif) Mode(ctx context.Context, args ...any) (any, error) {
 			m[v]++
 		}
 
-		var maxim float64
-		var maxCount int
-		for k, v := range m {
-			if v > maxCount {
-				maxim = k
-				maxCount = v
+		// Go through the numbers in order, the first one wins a tie.
+		maxim := a[0]
+		for _, v := range a {
+			if m[v] > m[maxim] {
+				maxim = v
 			}
 		}
 
@@ -962,7 +1005,7 @@ func (bif bif) Mul(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
-	return nil, nil
+	return nil, unsupportedArguments("mul", args)
 }
 
 // Pow Raises a number to the power of another number.
@@ -988,7 +1031,7 @@ func (bif bif) Pow(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
-	return nil, nil
+	return nil, unsupportedArguments("pow", args)
 }
 
 // Predict Predicts the next word in a sentence.
@@ -1117,7 +1160,7 @@ func (bif bif) Rand(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
-	return nil, nil
+	return nil, fmt.Errorf("rand function does not support type %q", rtype)
 }
 
 // Reduce Reduces an array to a single value.
@@ -1183,10 +1226,12 @@ func (bif bif) Reverse(ctx context.Context, args ...any) (any, error) {
 		}
 		return string(runes), nil
 	case []any:
-		for i, j := 0, len(arg)-1; i < j; i, j = i+1, j-1 {
-			arg[i], arg[j] = arg[j], arg[i]
+		// Reverse a copy, the array can be a variable of the caller.
+		reversed := make([]any, len(arg))
+		for i, v := range arg {
+			reversed[len(arg)-1-i] = v
 		}
-		return arg, nil
+		return reversed, nil
 	default:
 		return nil, fmt.Errorf("reverse function expects a string or array argument")
 	}
@@ -1215,7 +1260,7 @@ func (bif bif) Root(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
-	return nil, nil
+	return nil, unsupportedArguments("root", args)
 }
 
 // Round Rounds a number to the nearest integer.
@@ -1351,6 +1396,10 @@ func (bif bif) Slice(ctx context.Context, args ...any) (any, error) {
 			return nil, fmt.Errorf("slice function expects an int as the third argument")
 		}
 
+		if start < 0 || end > len(arg) || start > end {
+			return nil, fmt.Errorf("slice function range %d to %d is invalid for an array of length %d", start, end, len(arg))
+		}
+
 		return arg[start:end], nil
 	default:
 		return nil, fmt.Errorf("slice function expects an array argument")
@@ -1365,38 +1414,43 @@ func (bif bif) Sort(ctx context.Context, args ...any) (any, error) {
 
 	switch arg := args[0].(type) {
 	case []any:
-		sorted := make([]any, len(arg))
-		copy(sorted, arg)
+		if len(arg) == 0 {
+			return []any{}, nil
+		}
 
-		switch sorted[0].(type) {
-		case int:
-			ints := make([]int, len(sorted))
-			for i, v := range sorted {
-				ints[i] = v.(int)
+		var (
+			ints    []int
+			floats  []float64
+			strings []string
+		)
+		for _, v := range arg {
+			switch v := v.(type) {
+			case int:
+				ints = append(ints, v)
+				floats = append(floats, float64(v))
+			case float64:
+				floats = append(floats, v)
+			case string:
+				strings = append(strings, v)
 			}
+		}
+
+		// Integers mixed with floats are sorted as floats.
+		switch len(arg) {
+		case len(ints):
 			sort.Ints(ints)
 			return ints, nil
-		case float64:
-			floats := make([]float64, len(sorted))
-			for i, v := range sorted {
-				floats[i] = v.(float64)
-			}
+		case len(floats):
 			sort.Float64s(floats)
 			return floats, nil
-		case string:
-			strings := make([]string, len(sorted))
-			for i, v := range sorted {
-				strings[i] = v.(string)
-			}
-
+		case len(strings):
 			sort.Strings(strings)
 			return strings, nil
 		}
+		return nil, fmt.Errorf("sort function expects an array of only numbers or only strings")
 	default:
 		return nil, fmt.Errorf("sort function expects an array argument")
 	}
-
-	return nil, nil
 }
 
 // StdDev Calculates the standard deviation of two or more numbers.
@@ -1454,7 +1508,7 @@ func (bif bif) Sub(ctx context.Context, args ...any) (any, error) {
 			return a - b, nil
 		}
 	}
-	return nil, nil
+	return nil, unsupportedArguments("sub", args)
 }
 
 // Sqrt Calculates the square root of a number.
@@ -1488,7 +1542,14 @@ func (bif bif) Sum(ctx context.Context, args ...any) (any, error) {
 		case float64:
 			sum += a
 		case []any:
-			ssum, _ := bif.Sum(ctx, a...)
+			if len(a) == 0 {
+				continue
+			}
+
+			ssum, err := bif.Sum(ctx, a...)
+			if err != nil {
+				return nil, err
+			}
 			sum += ssum.(float64)
 		default:
 			return nil, fmt.Errorf("sum function expects number arguments")
@@ -1509,6 +1570,10 @@ func (bif bif) Unique(ctx context.Context, args ...any) (any, error) {
 		unique := make(map[any]bool)
 		var result []any
 		for _, a := range arg {
+			if !reflect.ValueOf(a).Comparable() {
+				return nil, fmt.Errorf("unique function does not support elements of type %T", a)
+			}
+
 			if !unique[a] {
 				unique[a] = true
 				result = append(result, a)
