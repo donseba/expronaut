@@ -142,7 +142,6 @@ func TestEvaluationErrors(t *testing.T) {
 		{`diffdate(1, 2)`, `diffdate function`},
 		{`difftime(1, 2)`, `difftime function`},
 		{`rand("unknown")`, `rand function`},
-		{`ai("unknown", "question")`, `ai function`},
 		{`"100% sure" < 3`, `string(100% sure)`},
 
 		{`sum(any["a"])`, `sum function`},
@@ -313,11 +312,6 @@ func TestTokenPosition(t *testing.T) {
 }
 
 func FuzzEvaluate(f *testing.F) {
-	// Never call an external service with generated input.
-	ai := BuiltinFunctions["ai"]
-	delete(BuiltinFunctions, "ai")
-	f.Cleanup(func() { BuiltinFunctions["ai"] = ai })
-
 	for _, input := range []string{
 		`-2 + 3 * 4 - 5 // 2 ^ 2 << 1 >> 2 % 3`,
 		`x > 2 && y <= 3.5e1 || yes != false`,
