@@ -1,14 +1,20 @@
 package expronaut
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 )
+
+// maxDepth limits how deep expressions can be nested, because exhausting the
+// stack is fatal and can not be recovered from.
+const maxDepth = 10000
 
 type Parser struct {
 	tokens  []Token
 	errors  []error
 	current int
+	depth   int
 }
 
 func NewParser(lexer *Lexer) *Parser {
@@ -23,6 +29,7 @@ func NewParser(lexer *Lexer) *Parser {
 
 	return &Parser{
 		tokens:  tokens,
+		errors:  lexer.errors,
 		current: 0,
 	}
 }
@@ -99,7 +106,15 @@ func (p *Parser) shift() ASTNode {
 
 // addition handles + and -.
 func (p *Parser) addition() ASTNode {
-	node := p.multiplication()
+	var node ASTNode
+
+	if p.check(TokenTypePlus) || p.check(TokenTypeMinus) {
+		// A leading sign applies to the whole first term.
+		operator := p.advance()
+		node = &BinaryOperationNode{Left: &IntLiteralNode{Value: 0}, Operator: operator.Type, Right: p.multiplication()}
+	} else {
+		node = p.multiplication()
+	}
 
 	for p.match(TokenTypePlus, TokenTypeMinus) {
 		operator := p.previous()
@@ -123,10 +138,22 @@ func (p *Parser) multiplication() ASTNode {
 	return node
 }
 
+// functions handles ^ and **, and negation of an operand as in 2 * -x.
 func (p *Parser) functions() ASTNode {
+	p.depth++
+	defer func() { p.depth-- }()
+
+	if p.depth > maxDepth {
+		return p.fail(fmt.Errorf("expression is nested too deeply at offset %d", p.peek().Pos))
+	}
+
+	if p.match(TokenTypeMinus) {
+		return &BinaryOperationNode{Left: &IntLiteralNode{Value: 0}, Operator: TokenTypeMinus, Right: p.functions()}
+	}
+
 	node := p.primary()
 
-	for p.match(TokenTypeExponent, TokenTypeFunction) {
+	for p.match(TokenTypeExponent) {
 		operator := p.previous()
 		right := p.functions()
 		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right}
@@ -139,9 +166,17 @@ func (p *Parser) functions() ASTNode {
 func (p *Parser) primary() ASTNode {
 	switch {
 	case p.match(TokenTypeInt):
-		return &IntLiteralNode{Value: parseInt(p.previous().Literal)}
+		value, err := strconv.Atoi(p.previous().Literal)
+		if err != nil {
+			return p.failNumber(p.previous())
+		}
+		return &IntLiteralNode{Value: value}
 	case p.match(TokenTypeFloat):
-		return &FloatLiteralNode{Value: parseFloat(p.previous().Literal)}
+		value, err := strconv.ParseFloat(p.previous().Literal, 64)
+		if err != nil {
+			return p.failNumber(p.previous())
+		}
+		return &FloatLiteralNode{Value: value}
 	case p.match(TokenTypeString):
 		return &StringLiteralNode{Value: p.previous().Literal}
 	case p.match(TokenTypeBool):
@@ -150,13 +185,13 @@ func (p *Parser) primary() ASTNode {
 		return &VariableNode{Name: p.previous().Literal}
 	case p.match(TokenTypeParenLeft):
 		expr := p.expression()
-		p.consume(TokenTypeParenRight, "Expect ')' after expression.")
+		p.consume(TokenTypeParenRight, "expected ')' after expression")
 		return expr
 	case p.match(TokenTypeFunction):
 		funcName := p.previous().Literal
 		var arguments []ASTNode
 
-		p.consume(TokenTypeParenLeft, "Expect '(' after function.")
+		p.consume(TokenTypeParenLeft, "expected '(' after function")
 
 		if !p.check(TokenTypeParenRight) {
 			for {
@@ -172,14 +207,14 @@ func (p *Parser) primary() ASTNode {
 		}
 
 		// After parsing all arguments, expect the closing parenthesis.
-		p.consume(TokenTypeParenRight, "Expect ')' after arguments to function.")
+		p.consume(TokenTypeParenRight, "expected ')' after arguments to function")
 
 		return &FunctionCallNode{FunctionName: funcName, Arguments: arguments}
 	case p.match(TokenTypeArray):
 		var elements []ASTNode
 		arrayType := arrayType(p.previous().Literal)
 
-		p.consume(TokenTypeArrayStart, "Expect '[' after array.")
+		p.consume(TokenTypeArrayStart, "expected '[' after array")
 		if !p.check(TokenTypeArrayEnd) {
 			for {
 				// Parse an element expression.
@@ -194,12 +229,12 @@ func (p *Parser) primary() ASTNode {
 		}
 
 		// After parsing all elements, expect the closing bracket.
-		p.consume(TokenTypeArrayEnd, "Expect ']' after elements to array.")
+		p.consume(TokenTypeArrayEnd, "expected ']' after elements to array")
 
 		return &ArrayNode{Type: arrayType, Elements: elements}
 	}
 
-	return &IntLiteralNode{Value: 0}
+	return p.fail(fmt.Errorf("expected a value, got %s", describe(p.peek())))
 }
 
 // previous returns the previous token.
@@ -207,62 +242,34 @@ func (p *Parser) previous() Token {
 	return p.tokens[p.current-1]
 }
 
-func (p *Parser) currentToken() Token {
-	return p.tokens[p.current]
+// fail records the first error and skips to the end of the input, so that every
+// rule still being parsed returns right away.
+func (p *Parser) fail(err error) ASTNode {
+	if len(p.errors) == 0 {
+		p.errors = append(p.errors, err)
+	}
+	p.current = len(p.tokens) - 1
+
+	return &invalidNode{err: p.errors[0]}
 }
 
-func (p *Parser) next() Token {
-	if p.current+1 >= len(p.tokens) {
-		return Token{Type: TokenTypeEOF, Literal: ""}
-	}
-
-	return p.tokens[p.current+1]
+func (p *Parser) failNumber(tok Token) ASTNode {
+	return p.fail(fmt.Errorf("number %s is out of range at offset %d", tok.Literal, tok.Pos))
 }
 
-func (p *Parser) next2() Token {
-	if p.current+2 >= len(p.tokens) {
-		return Token{Type: TokenTypeEOF, Literal: ""}
+// describe returns a description of a token for use in error messages.
+func describe(tok Token) string {
+	if tok.Type == TokenTypeEOF {
+		return "end of expression"
 	}
-
-	return p.tokens[p.current+2]
+	return fmt.Sprintf("%q at offset %d", tok.Literal, tok.Pos)
 }
 
-func (p *Parser) isModifier(tokenType TokenType) bool {
-	if tokenType == TokenTypePlus || tokenType == TokenTypeMinus || tokenType == TokenTypeMultiply || tokenType == TokenTypeDivide || tokenType == TokenTypeModulo || tokenType == TokenTypeDivideInteger || tokenType == TokenTypeExponent {
-		return true
+// consume expects the next token to be of a given type and consumes it, or records an error.
+func (p *Parser) consume(tokenType TokenType, message string) {
+	if !p.match(tokenType) {
+		p.fail(fmt.Errorf("%s, got %s", message, describe(p.peek())))
 	}
-	return false
-}
-
-func (p *Parser) isOperand(tokenType TokenType) bool {
-	if tokenType == TokenTypeInt || tokenType == TokenTypeFloat || tokenType == TokenTypeString || tokenType == TokenTypeBool || tokenType == TokenTypeVariable || tokenType == TokenTypeFunction || tokenType == TokenTypeArray {
-		return true
-	}
-	return false
-}
-
-// consume expects the next token to be of a given type and consumes it, or throws an error.
-func (p *Parser) consume(tokenType TokenType, message string) Token {
-	if p.isOperand(tokenType) && p.isOperand(p.next().Type) {
-		p.errors = append(p.errors, fmt.Errorf("operand should be followed by a modifier: got: %s(%v), next: %s(%v)", p.currentToken().Type, p.currentToken().Literal, p.next().Type, p.next().Literal))
-	}
-
-	if p.check(tokenType) {
-		return p.advance()
-	}
-
-	if tokenType == TokenTypeParenRight {
-		// keep going until we find the closing parenthesis
-		for !p.check(TokenTypeParenRight) {
-			p.consume(p.peek().Type, "Expect ')' after expression.")
-		}
-
-		return p.advance()
-	}
-
-	p.errors = append(p.errors, fmt.Errorf("%s: got: %s", message, tokenType))
-
-	return p.peek()
 }
 
 // check looks at the current token and returns true if it matches the given type.
@@ -303,26 +310,28 @@ func (p *Parser) match(types ...TokenType) bool {
 	return false
 }
 
-// Parse starts the parsing process.
+// Parse starts the parsing process. The whole input has to be a single valid
+// expression, evaluating the returned node results in an error when it is not.
 func (p *Parser) Parse() ASTNode {
-	return p.expression() // Start parsing from the highest level of precedence.
-}
-
-// parseNumber converts a string literal to a float64.
-func parseFloat(lit string) float64 {
-	value, err := strconv.ParseFloat(lit, 64)
-	if err != nil {
-		panic(err) // or handle the error as appropriate
+	if len(p.errors) > 0 {
+		return p.fail(p.errors[0])
 	}
-	return value
-}
 
-func parseInt(lit string) int {
-	value, err := strconv.Atoi(lit)
-	if err != nil {
-		panic(err) // or handle the error as appropriate
+	if p.isAtEnd() {
+		return p.fail(errors.New("expression is empty"))
 	}
-	return value
+
+	node := p.expression() // Start parsing from the highest level of precedence.
+
+	if !p.isAtEnd() {
+		return p.fail(fmt.Errorf("unexpected %s", describe(p.peek())))
+	}
+
+	if len(p.errors) > 0 {
+		return &invalidNode{err: p.errors[0]}
+	}
+
+	return node
 }
 
 func parseBool(lit string) bool {
