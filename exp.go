@@ -6,6 +6,8 @@ import (
 	"fmt"
 )
 
+// ToGoTemplate converts the expression to its Go template representation.
+// It returns an empty string when the expression is invalid.
 func ToGoTemplate(comparison string) string {
 	lexer := NewLexer(comparison)
 	p := NewParser(lexer)
@@ -20,17 +22,8 @@ func SetVariables(ctx context.Context, variables map[string]any) context.Context
 
 func Evaluate(ctx context.Context, comparison string) (any, error) {
 	lexer := NewLexer(comparison)
-
-	if lexer.errors != nil && len(lexer.errors) > 0 {
-		return nil, lexer.errors[0]
-	}
-
 	p := NewParser(lexer)
 	tree := p.Parse()
-
-	if p.errors != nil && len(p.errors) > 0 {
-		return nil, p.errors[0]
-	}
 
 	return tree.Evaluate(ctx)
 }

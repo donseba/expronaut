@@ -3,6 +3,7 @@ package expronaut
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -52,6 +53,19 @@ func (n *FloatLiteralNode) String() string {
 
 // GoTemplate returns the Go template representation of the number literal.
 func (n *FloatLiteralNode) GoTemplate() string { return fmt.Sprintf("%f", n.Value) }
+
+// invalidNode is the result of parsing an invalid expression.
+type invalidNode struct {
+	err error
+}
+
+// Evaluate returns the error found while parsing.
+func (n *invalidNode) Evaluate(ctx context.Context) (any, error) { return nil, n.err }
+
+// GoTemplate returns an empty string, there is no representation for an invalid expression.
+func (n *invalidNode) GoTemplate() string { return "" }
+
+func (n *invalidNode) String() string { return fmt.Sprintf("invalid expression: %v", n.err) }
 
 // BinaryOperationNode represents a binary operation (e.g., addition, subtraction) in the AST.
 type BinaryOperationNode struct {
@@ -110,16 +124,31 @@ func (n *BinaryOperationNode) Evaluate(ctx context.Context) (any, error) {
 			if right, ok := rightEval.(time.Time); ok {
 				return applyTimeComparison(left, right, n.Operator), nil
 			}
+		} else if left, ok := leftEval.(bool); ok {
+			if right, ok := rightEval.(bool); ok {
+				switch n.Operator {
+				case TokenTypeEqual:
+					return left == right, nil
+				case TokenTypeNotEqual:
+					return left != right, nil
+				}
+			}
 		}
 	case TokenTypeLeftShift:
 		if left, ok := leftEval.(int); ok {
 			if right, ok := rightEval.(int); ok {
+				if right < 0 {
+					return nil, fmt.Errorf("negative shift count: %d", right)
+				}
 				return left << right, nil
 			}
 		}
 	case TokenTypeRightShift:
 		if left, ok := leftEval.(int); ok {
 			if right, ok := rightEval.(int); ok {
+				if right < 0 {
+					return nil, fmt.Errorf("negative shift count: %d", right)
+				}
 				return left >> right, nil
 			}
 		}
@@ -127,7 +156,7 @@ func (n *BinaryOperationNode) Evaluate(ctx context.Context) (any, error) {
 		return nil, fmt.Errorf("unknown or unsupported operator: %v", n.Operator)
 	}
 
-	return nil, fmt.Errorf(fmt.Sprintf("type mismatch or operation not applicable (%T(%v), %s, %T(%v))", leftEval, leftEval, n.Operator, rightEval, rightEval))
+	return nil, fmt.Errorf("type mismatch or operation not applicable (%T(%v), %s, %T(%v))", leftEval, leftEval, n.Operator, rightEval, rightEval)
 }
 
 func (n *BinaryOperationNode) String() string {
@@ -164,7 +193,12 @@ func (n *StringLiteralNode) Evaluate(ctx context.Context) (any, error) {
 }
 
 // GoTemplate returns the Go template representation of the string literal.
-func (n *StringLiteralNode) GoTemplate() string { return fmt.Sprintf(`"%s"`, n.Value) }
+func (n *StringLiteralNode) GoTemplate() string {
+	if strings.ContainsAny(n.Value, "\"\n") {
+		return strconv.Quote(n.Value)
+	}
+	return fmt.Sprintf(`"%s"`, n.Value)
+}
 
 func (n *StringLiteralNode) String() string {
 	return n.Value
@@ -187,6 +221,10 @@ func (n *VariableNode) Evaluate(ctx context.Context) (any, error) {
 
 // GoTemplate returns the Go template representation of the variable.
 func (n *VariableNode) lookup(ctx context.Context, name string) (any, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+
 	vars, ok := ctx.Value(ContextKey).(map[string]any)
 	if !ok {
 		return nil, false
@@ -195,7 +233,8 @@ func (n *VariableNode) lookup(ctx context.Context, name string) (any, bool) {
 	// Split the name into parts
 	parts := strings.Split(name, ".")
 	if len(parts) == 1 {
-		return vars[parts[0]], true
+		value, exists := vars[parts[0]]
+		return value, exists
 	}
 
 	// Traverse the parts to find the value
