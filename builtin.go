@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -94,7 +93,6 @@ func init() {
 
 	// utility functions
 	b["len"] = b.Len // length of a string or array
-	b["env"] = b.Env // get an environment variable
 
 	// hashing functions
 	b["sha256"] = b.Sha256 // SHA-256 hash
@@ -119,7 +117,7 @@ type evaluationDepthKey struct{}
 func nestedContext(ctx context.Context) (context.Context, error) {
 	depth, _ := ctx.Value(evaluationDepthKey{}).(int)
 	if depth >= maxEvaluationDepth {
-		return nil, errors.New("expressions are nested too deeply")
+		return nil, newError(CodeTooDeep, "expressions are nested too deeply")
 	}
 	return context.WithValue(ctx, evaluationDepthKey{}, depth+1), nil
 }
@@ -130,10 +128,47 @@ func unsupportedArguments(name string, args []any) error {
 	for i, arg := range args {
 		types[i] = fmt.Sprintf("%T", arg)
 	}
-	return fmt.Errorf("%s function does not support arguments of type (%s)", name, strings.Join(types, ", "))
+	return newError(CodeArgumentType, "%s function does not support arguments of type (%s)", name, strings.Join(types, ", "))
 }
 
-var errDivisionByZero = errors.New("division by zero")
+// listArguments returns the arguments of a function that takes a list of values,
+// with the values of arrays in place of the arrays.
+func listArguments(name string, minimum int, args []any) ([]any, error) {
+	if len(args) == 0 {
+		return nil, newError(CodeArgumentCount, "%s function expects at least one argument", name)
+	}
+
+	values := flatten(args)
+	if len(values) < minimum {
+		return nil, newError(CodeNotEnoughValues, "%s function expects at least %d value(s), got %d", name, minimum, len(values))
+	}
+
+	return values, nil
+}
+
+func flatten(args []any) []any {
+	values := make([]any, 0, len(args))
+	for _, arg := range args {
+		if array, ok := arg.([]any); ok {
+			values = append(values, flatten(array)...)
+			continue
+		}
+		values = append(values, arg)
+	}
+	return values
+}
+
+var errDivisionByZero = newError(CodeDivisionByZero, "division by zero")
+
+func toFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case int:
+		return float64(n), true
+	case float64:
+		return n, true
+	}
+	return 0, false
+}
 
 // truncateInt converts a number to an int, discarding its fraction.
 func truncateInt(v any) (int, bool) {
@@ -149,7 +184,7 @@ func truncateInt(v any) (int, bool) {
 // Abs Calculates the absolute value of a number.
 func (bif bif) Abs(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("abs function expects a single argument")
+		return nil, newError(CodeArgumentCount, "abs function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -161,14 +196,14 @@ func (bif bif) Abs(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Abs(arg), nil
 	default:
-		return nil, fmt.Errorf("abs function expects a number argument")
+		return nil, newError(CodeArgumentType, "abs function expects a number argument")
 	}
 }
 
 // Acos Computes the arc cosine of a value; returns the angle in radians.
 func (bif bif) Acos(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("acos function expects a single argument")
+		return nil, newError(CodeArgumentCount, "acos function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -177,14 +212,14 @@ func (bif bif) Acos(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Acos(arg), nil
 	default:
-		return nil, fmt.Errorf("acos function expects a number argument")
+		return nil, newError(CodeArgumentType, "acos function expects a number argument")
 	}
 }
 
 // Add Adds two numbers together.
 func (bif bif) Add(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("add function expects exactly two arguments got %d", len(args))
+		return nil, newError(CodeArgumentCount, "add function expects exactly two arguments got %d", len(args))
 	}
 
 	switch a := args[0].(type) {
@@ -214,7 +249,7 @@ func (bif bif) Add(ctx context.Context, args ...any) (any, error) {
 // Asin Computes the arc sine of a value; returns the angle in radians.
 func (bif bif) Asin(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("asin function expects a single argument")
+		return nil, newError(CodeArgumentCount, "asin function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -223,14 +258,14 @@ func (bif bif) Asin(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Asin(arg), nil
 	default:
-		return nil, fmt.Errorf("asin function expects a number argument")
+		return nil, newError(CodeArgumentType, "asin function expects a number argument")
 	}
 }
 
 // Atan Computes the arc tangent of a value; returns the angle in radians.
 func (bif bif) Atan(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("atan function expects a single argument")
+		return nil, newError(CodeArgumentCount, "atan function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -239,14 +274,14 @@ func (bif bif) Atan(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Atan(arg), nil
 	default:
-		return nil, fmt.Errorf("atan function expects a number argument")
+		return nil, newError(CodeArgumentType, "atan function expects a number argument")
 	}
 }
 
 // Ceil Rounds a number up to the nearest integer.
 func (bif bif) Ceil(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("ceil function expects a single argument")
+		return nil, newError(CodeArgumentCount, "ceil function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -255,14 +290,14 @@ func (bif bif) Ceil(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return int(math.Ceil(arg)), nil
 	default:
-		return nil, fmt.Errorf("ceil function expects a number argument")
+		return nil, newError(CodeArgumentType, "ceil function expects a number argument")
 	}
 }
 
 // Cos Calculates the cosine of an angle in radians.
 func (bif bif) Cos(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("cos function expects a single argument")
+		return nil, newError(CodeArgumentCount, "cos function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -271,14 +306,14 @@ func (bif bif) Cos(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Cos(arg), nil
 	default:
-		return nil, fmt.Errorf("cos function expects a number argument")
+		return nil, newError(CodeArgumentType, "cos function expects a number argument")
 	}
 }
 
 // Cosh Calculates the hyperbolic cosine of a number.
 func (bif bif) Cosh(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("cosh function expects a single argument")
+		return nil, newError(CodeArgumentCount, "cosh function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -287,14 +322,14 @@ func (bif bif) Cosh(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Cosh(arg), nil
 	default:
-		return nil, fmt.Errorf("cosh function expects a number argument")
+		return nil, newError(CodeArgumentType, "cosh function expects a number argument")
 	}
 }
 
 // Concat Combines two or more arrays into one.
 func (bif bif) Concat(ctx context.Context, args ...any) (any, error) {
 	if len(args) < 2 {
-		return nil, fmt.Errorf("concat function expects at least two arguments")
+		return nil, newError(CodeArgumentCount, "concat function expects at least two arguments")
 	}
 
 	var result string
@@ -303,7 +338,7 @@ func (bif bif) Concat(ctx context.Context, args ...any) (any, error) {
 		case string:
 			result += a
 		default:
-			return nil, fmt.Errorf("concat function expects string arguments")
+			return nil, newError(CodeArgumentType, "concat function expects string arguments")
 		}
 	}
 
@@ -313,17 +348,17 @@ func (bif bif) Concat(ctx context.Context, args ...any) (any, error) {
 // Date Parses a string into a date.
 func (bif bif) Date(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("date function expects a single argument")
+		return nil, newError(CodeArgumentCount, "date function expects a single argument")
 	}
 
 	sd, ok := args[0].(string)
 	if !ok {
-		return nil, fmt.Errorf("date function expects a string argument")
+		return nil, newError(CodeArgumentType, "date function expects a string argument")
 	}
 
 	t, err := time.Parse(time.DateOnly, sd)
 	if err != nil {
-		return nil, err
+		return nil, newError(CodeArgumentValue, "%w", err)
 	}
 
 	return t, nil
@@ -332,17 +367,17 @@ func (bif bif) Date(ctx context.Context, args ...any) (any, error) {
 // DateTime Parses a string into a date and time.
 func (bif bif) DateTime(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("datetime function expects a single argument")
+		return nil, newError(CodeArgumentCount, "datetime function expects a single argument")
 	}
 
 	sd, ok := args[0].(string)
 	if !ok {
-		return nil, fmt.Errorf("datetime function expects a string argument")
+		return nil, newError(CodeArgumentType, "datetime function expects a string argument")
 	}
 
 	t, err := time.Parse(time.DateTime, sd)
 	if err != nil {
-		return nil, err
+		return nil, newError(CodeArgumentValue, "%w", err)
 	}
 
 	return t, nil
@@ -351,7 +386,7 @@ func (bif bif) DateTime(ctx context.Context, args ...any) (any, error) {
 // Deg2Rad Converts degrees to radians.
 func (bif bif) Deg2Rad(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("deg2rad function expects a single argument")
+		return nil, newError(CodeArgumentCount, "deg2rad function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -360,42 +395,39 @@ func (bif bif) Deg2Rad(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return arg * math.Pi / 180, nil
 	default:
-		return nil, fmt.Errorf("deg2rad function expects a number argument")
+		return nil, newError(CodeArgumentType, "deg2rad function expects a number argument")
 	}
 }
 
-// Div Divides two numbers.
+// Div Divides two numbers. The result is an int when two ints divide evenly, and a float otherwise.
 func (bif bif) Div(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("div function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "div function expects exactly two arguments")
 	}
 
-	switch a := args[0].(type) {
-	case int:
-		switch b := args[1].(type) {
-		case int:
-			if b == 0 {
-				return nil, errDivisionByZero
-			}
-			return a / b, nil
-		case float64:
-			return float64(a) / b, nil
-		}
-	case float64:
-		switch b := args[1].(type) {
-		case int:
-			return a / float64(b), nil
-		case float64:
-			return a / b, nil
-		}
+	a, okA := args[0].(int)
+	b, okB := args[1].(int)
+	if okA && okB && b != 0 && a%b == 0 {
+		return a / b, nil
 	}
-	return nil, unsupportedArguments("div", args)
+
+	dividend, okA := toFloat(args[0])
+	divisor, okB := toFloat(args[1])
+	if !okA || !okB {
+		return nil, unsupportedArguments("div", args)
+	}
+
+	if divisor == 0 {
+		return nil, errDivisionByZero
+	}
+
+	return dividend / divisor, nil
 }
 
 // DiffDate Calculates the difference between two dates.
 func (bif bif) DiffDate(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("diffdate function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "diffdate function expects exactly two arguments")
 	}
 
 	switch a := args[0].(type) {
@@ -416,7 +448,7 @@ func (bif bif) DiffDate(ctx context.Context, args ...any) (any, error) {
 // DivInt Divides two numbers and returns an integer.
 func (bif bif) DivInt(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("div function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "div function expects exactly two arguments")
 	}
 
 	a, okA := truncateInt(args[0])
@@ -435,7 +467,7 @@ func (bif bif) DivInt(ctx context.Context, args ...any) (any, error) {
 // DiffTime Calculates the difference between two times.
 func (bif bif) DiffTime(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("difftime function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "difftime function expects exactly two arguments")
 	}
 
 	switch a := args[0].(type) {
@@ -455,7 +487,7 @@ func (bif bif) DiffTime(ctx context.Context, args ...any) (any, error) {
 // Double Doubles a number.
 func (bif bif) Double(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("double function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "double function expects exactly two arguments")
 	}
 
 	switch a := args[0].(type) {
@@ -468,15 +500,17 @@ func (bif bif) Double(ctx context.Context, args ...any) (any, error) {
 	return nil, unsupportedArguments("double", args)
 }
 
-// Env Retrieves an environment variable.
+// Env Retrieves an environment variable. It is not registered by default, because
+// environment variables often hold secrets. Only register it when every
+// expression can be trusted: RegisterFunction("env", BuiltinFunctions.Env)
 func (bif bif) Env(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("env function expects a single argument")
+		return nil, newError(CodeArgumentCount, "env function expects a single argument")
 	}
 
 	key, ok := args[0].(string)
 	if !ok {
-		return nil, fmt.Errorf("env function expects a string argument")
+		return nil, newError(CodeArgumentType, "env function expects a string argument")
 	}
 
 	return os.Getenv(key), nil
@@ -485,7 +519,7 @@ func (bif bif) Env(ctx context.Context, args ...any) (any, error) {
 // Exp Raises a number to the power of another number.
 func (bif bif) Exp(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("exp function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "exp function expects exactly two arguments")
 	}
 
 	switch a := args[0].(type) {
@@ -511,17 +545,17 @@ func (bif bif) Exp(ctx context.Context, args ...any) (any, error) {
 // Filter Filters an array based on a condition.
 func (bif bif) Filter(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("filter function expects exactly two arguments: an array and an expression")
+		return nil, newError(CodeArgumentCount, "filter function expects exactly two arguments: an array and an expression")
 	}
 
 	array, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("first argument to filter must be an array")
+		return nil, newError(CodeArgumentType, "first argument to filter must be an array")
 	}
 
 	expr, ok := args[1].(string)
 	if !ok {
-		return nil, fmt.Errorf("second argument to filter must be a string expression")
+		return nil, newError(CodeArgumentType, "second argument to filter must be a string expression")
 	}
 
 	ctx, err := nestedContext(ctx)
@@ -537,7 +571,7 @@ func (bif bif) Filter(ctx context.Context, args ...any) (any, error) {
 		// Evaluate the expression in the context of the current element
 		result, err := Evaluate(itemCtx, expr)
 		if err != nil {
-			return nil, fmt.Errorf("error evaluating expression '%s': %v", expr, err)
+			return nil, nestedError(expr, err)
 		}
 
 		// Check if the result is true and include the element in the filtered array
@@ -552,7 +586,7 @@ func (bif bif) Filter(ctx context.Context, args ...any) (any, error) {
 // Floor Rounds a number down to the nearest integer.
 func (bif bif) Floor(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("floor function expects a single argument")
+		return nil, newError(CodeArgumentCount, "floor function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -561,14 +595,14 @@ func (bif bif) Floor(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return int(math.Floor(arg)), nil
 	default:
-		return nil, fmt.Errorf("floor function expects a number argument")
+		return nil, newError(CodeArgumentType, "floor function expects a number argument")
 	}
 }
 
 // Fv Calculates the future value of an investment at a specified rate of return.
 func (bif bif) Fv(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 3 {
-		return nil, fmt.Errorf("fv function expects exactly three arguments: present value, interest rate, and number of periods")
+		return nil, newError(CodeArgumentCount, "fv function expects exactly three arguments: present value, interest rate, and number of periods")
 	}
 
 	var (
@@ -583,7 +617,7 @@ func (bif bif) Fv(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		pv = a
 	default:
-		return nil, fmt.Errorf("first argument (present value) must be a number")
+		return nil, newError(CodeArgumentType, "first argument (present value) must be a number")
 	}
 
 	switch a := args[1].(type) {
@@ -592,7 +626,7 @@ func (bif bif) Fv(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		rate = a
 	default:
-		return nil, fmt.Errorf("second argument (interest rate) must be a number")
+		return nil, newError(CodeArgumentType, "second argument (interest rate) must be a number")
 	}
 
 	switch a := args[2].(type) {
@@ -601,7 +635,7 @@ func (bif bif) Fv(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		n = a
 	default:
-		return nil, fmt.Errorf("third argument (number of periods) must be a number")
+		return nil, newError(CodeArgumentType, "third argument (number of periods) must be a number")
 	}
 
 	// Calculate the future value
@@ -614,7 +648,7 @@ func (bif bif) Fv(ctx context.Context, args ...any) (any, error) {
 // Hypot Calculates the hypotenuse of a right-angled triangle.
 func (bif bif) Hypot(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("hypot function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "hypot function expects exactly two arguments")
 	}
 
 	switch a := args[0].(type) {
@@ -640,7 +674,7 @@ func (bif bif) Hypot(ctx context.Context, args ...any) (any, error) {
 // Len Returns the length of a string or array.
 func (bif bif) Len(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("len function expects a single argument")
+		return nil, newError(CodeArgumentCount, "len function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -649,14 +683,14 @@ func (bif bif) Len(ctx context.Context, args ...any) (any, error) {
 	case []any:
 		return len(arg), nil
 	default:
-		return nil, fmt.Errorf("len function expects a string or array argument")
+		return nil, newError(CodeArgumentType, "len function expects a string or array argument")
 	}
 }
 
 // Log Calculates the logarithm of a number.
 func (bif bif) Log(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("log function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "log function expects exactly two arguments")
 	}
 
 	switch a := args[0].(type) {
@@ -682,7 +716,7 @@ func (bif bif) Log(ctx context.Context, args ...any) (any, error) {
 // Log10 Calculates the base 10 logarithm of a number.
 func (bif bif) Log10(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("log10 function expects a single argument")
+		return nil, newError(CodeArgumentCount, "log10 function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -691,14 +725,14 @@ func (bif bif) Log10(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Log10(arg), nil
 	default:
-		return nil, fmt.Errorf("log10 function expects a number argument")
+		return nil, newError(CodeArgumentType, "log10 function expects a number argument")
 	}
 }
 
 // Log2 Calculates the base 2 logarithm of a number.
 func (bif bif) Log2(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("log2 function expects a single argument")
+		return nil, newError(CodeArgumentCount, "log2 function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -707,24 +741,24 @@ func (bif bif) Log2(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Log2(arg), nil
 	default:
-		return nil, fmt.Errorf("log2 function expects a number argument")
+		return nil, newError(CodeArgumentType, "log2 function expects a number argument")
 	}
 }
 
 // Map Applies a function to each element of an array.
 func (bif bif) Map(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("map function expects exactly two arguments: an array and an expression")
+		return nil, newError(CodeArgumentCount, "map function expects exactly two arguments: an array and an expression")
 	}
 
 	array, ok := args[0].([]any)
 	if !ok {
-		return nil, fmt.Errorf("first argument to map must be an array")
+		return nil, newError(CodeArgumentType, "first argument to map must be an array")
 	}
 
 	expr, ok := args[1].(string)
 	if !ok {
-		return nil, fmt.Errorf("second argument to map must be a string expression")
+		return nil, newError(CodeArgumentType, "second argument to map must be a string expression")
 	}
 
 	ctx, err := nestedContext(ctx)
@@ -743,7 +777,7 @@ func (bif bif) Map(ctx context.Context, args ...any) (any, error) {
 		// Evaluate the expression in the context of the current element
 		transformedElement, err := Evaluate(itemCtx, expr)
 		if err != nil {
-			return nil, fmt.Errorf("error evaluating expression '%s': %v", expr, err)
+			return nil, nestedError(expr, err)
 		}
 
 		// Add the result of the transformation to the mapped array
@@ -755,8 +789,9 @@ func (bif bif) Map(ctx context.Context, args ...any) (any, error) {
 
 // Max Returns the maximum of two or more numbers.
 func (bif bif) Max(ctx context.Context, args ...any) (any, error) {
-	if len(args) < 1 {
-		return nil, fmt.Errorf("max function expects at least one argument")
+	args, err := listArguments("max", 1, args)
+	if err != nil {
+		return nil, err
 	}
 
 	var m float64
@@ -776,7 +811,7 @@ func (bif bif) Max(ctx context.Context, args ...any) (any, error) {
 				m = a
 			}
 		default:
-			return nil, fmt.Errorf("max function expects number arguments")
+			return nil, newError(CodeArgumentType, "max function expects number arguments")
 		}
 	}
 
@@ -785,8 +820,9 @@ func (bif bif) Max(ctx context.Context, args ...any) (any, error) {
 
 // Mean Calculates the mean of two or more numbers.
 func (bif bif) Mean(ctx context.Context, args ...any) (any, error) {
-	if len(args) < 1 {
-		return nil, fmt.Errorf("mean function expects at least one argument")
+	args, err := listArguments("mean", 1, args)
+	if err != nil {
+		return nil, err
 	}
 
 	var sum float64
@@ -797,7 +833,7 @@ func (bif bif) Mean(ctx context.Context, args ...any) (any, error) {
 		case float64:
 			sum += a
 		default:
-			return nil, fmt.Errorf("mean function expects number arguments")
+			return nil, newError(CodeArgumentType, "mean function expects number arguments")
 		}
 	}
 
@@ -822,8 +858,9 @@ func (bif bif) Median(ctx context.Context, args ...any) (any, error) {
 		return a[len(a)/2], nil
 	}
 
-	if len(args) < 1 {
-		return nil, fmt.Errorf("median function expects at least one argument")
+	args, err := listArguments("median", 1, args)
+	if err != nil {
+		return nil, err
 	}
 
 	var a []float64
@@ -834,7 +871,7 @@ func (bif bif) Median(ctx context.Context, args ...any) (any, error) {
 		case float64:
 			a = append(a, arg)
 		default:
-			return nil, fmt.Errorf("median function expects number arguments")
+			return nil, newError(CodeArgumentType, "median function expects number arguments")
 		}
 	}
 
@@ -845,8 +882,9 @@ func (bif bif) Median(ctx context.Context, args ...any) (any, error) {
 
 // Min Returns the minimum of two or more numbers.
 func (bif bif) Min(ctx context.Context, args ...any) (any, error) {
-	if len(args) < 1 {
-		return nil, fmt.Errorf("min function expects at least one argument")
+	args, err := listArguments("min", 1, args)
+	if err != nil {
+		return nil, err
 	}
 
 	// Initialize m with the first argument's value.
@@ -873,12 +911,8 @@ func (bif bif) Min(ctx context.Context, args ...any) (any, error) {
 				m = a
 			}
 		default:
-			return nil, fmt.Errorf("min function expects number arguments, got %T", arg)
+			return nil, newError(CodeArgumentType, "min function expects number arguments, got %T", arg)
 		}
-	}
-
-	if !initialized {
-		return nil, fmt.Errorf("min function requires at least one number argument")
 	}
 
 	// Ensure the return type matches the input.
@@ -900,7 +934,7 @@ func (bif bif) Min(ctx context.Context, args ...any) (any, error) {
 // Mod Returns the remainder of a division.
 func (bif bif) Mod(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("mod function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "mod function expects exactly two arguments")
 	}
 
 	a, okA := truncateInt(args[0])
@@ -918,8 +952,9 @@ func (bif bif) Mod(ctx context.Context, args ...any) (any, error) {
 
 // Mode Returns the mode of two or more numbers.
 func (bif bif) Mode(ctx context.Context, args ...any) (any, error) {
-	if len(args) < 1 {
-		return nil, fmt.Errorf("mode function expects at least one argument")
+	args, err := listArguments("mode", 1, args)
+	if err != nil {
+		return nil, err
 	}
 
 	var mode = func(a []float64) (float64, error) {
@@ -951,7 +986,7 @@ func (bif bif) Mode(ctx context.Context, args ...any) (any, error) {
 		case float64:
 			a = append(a, arg)
 		default:
-			return nil, fmt.Errorf("mode function expects number arguments")
+			return nil, newError(CodeArgumentType, "mode function expects number arguments")
 		}
 	}
 
@@ -961,7 +996,7 @@ func (bif bif) Mode(ctx context.Context, args ...any) (any, error) {
 // Mul Multiplies two numbers together.
 func (bif bif) Mul(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("mul function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "mul function expects exactly two arguments")
 	}
 
 	switch a := args[0].(type) {
@@ -987,7 +1022,7 @@ func (bif bif) Mul(ctx context.Context, args ...any) (any, error) {
 // Pow Raises a number to the power of another number.
 func (bif bif) Pow(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("pow function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "pow function expects exactly two arguments")
 	}
 
 	switch a := args[0].(type) {
@@ -1013,7 +1048,7 @@ func (bif bif) Pow(ctx context.Context, args ...any) (any, error) {
 // Pv Calculates the present value of an investment at a specified rate of return.
 func (bif bif) Pv(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 3 {
-		return nil, fmt.Errorf("pv function expects exactly three arguments")
+		return nil, newError(CodeArgumentCount, "pv function expects exactly three arguments")
 	}
 
 	// fv float64, r float64, n float64
@@ -1029,7 +1064,7 @@ func (bif bif) Pv(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		fv = a
 	default:
-		return nil, fmt.Errorf("pv function expects a number argument")
+		return nil, newError(CodeArgumentType, "pv function expects a number argument")
 	}
 
 	switch a := args[1].(type) {
@@ -1038,7 +1073,7 @@ func (bif bif) Pv(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		r = a
 	default:
-		return nil, fmt.Errorf("pv function expects a number argument")
+		return nil, newError(CodeArgumentType, "pv function expects a number argument")
 	}
 
 	switch a := args[2].(type) {
@@ -1047,7 +1082,7 @@ func (bif bif) Pv(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		n = a
 	default:
-		return nil, fmt.Errorf("pv function expects a number argument")
+		return nil, newError(CodeArgumentType, "pv function expects a number argument")
 	}
 
 	// Calculate (1 + r)^n using the Pow method
@@ -1068,7 +1103,7 @@ func (bif bif) Pv(ctx context.Context, args ...any) (any, error) {
 // Rad2Deg Converts radians to degrees.
 func (bif bif) Rad2Deg(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("rad2deg function expects a single argument")
+		return nil, newError(CodeArgumentCount, "rad2deg function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1077,26 +1112,26 @@ func (bif bif) Rad2Deg(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return arg * 180 / math.Pi, nil
 	default:
-		return nil, fmt.Errorf("rad2deg function expects a number argument")
+		return nil, newError(CodeArgumentType, "rad2deg function expects a number argument")
 	}
 }
 
 // Rand Generates a random number.
 func (bif bif) Rand(ctx context.Context, args ...any) (any, error) {
 	if len(args) < 1 {
-		return nil, fmt.Errorf("rand function expects no arguments")
+		return nil, newError(CodeArgumentCount, "rand function expects no arguments")
 	}
 
 	rtype, ok := args[0].(string)
 	if !ok {
-		return nil, fmt.Errorf("rand function expects a string argument")
+		return nil, newError(CodeArgumentType, "rand function expects a string argument")
 	}
 
 	n := 0
 	if len(args) > 1 {
 		n, ok = args[1].(int)
 		if !ok {
-			return nil, fmt.Errorf("rand function expects an int argument")
+			return nil, newError(CodeArgumentType, "rand function expects an int argument")
 		}
 	}
 
@@ -1116,18 +1151,18 @@ func (bif bif) Rand(ctx context.Context, args ...any) (any, error) {
 		}
 	}
 
-	return nil, fmt.Errorf("rand function does not support type %q", rtype)
+	return nil, newError(CodeArgumentValue, "rand function does not support type %q", rtype)
 }
 
 // Reduce Reduces an array to a single value.
 func (bif bif) Reduce(ctx context.Context, args ...any) (any, error) {
 	if len(args) < 2 || len(args) > 3 {
-		return nil, fmt.Errorf("reduce function expects two or three arguments: an array, a function, and an optional initial value")
+		return nil, newError(CodeArgumentCount, "reduce function expects two or three arguments: an array, a function, and an optional initial value")
 	}
 
 	array, ok := args[0].([]any)
 	if !ok || len(array) == 0 {
-		return nil, fmt.Errorf("first argument to reduce must be a non-empty array")
+		return nil, newError(CodeArgumentValue, "first argument to reduce must be a non-empty array")
 	}
 
 	var fun bifFunc
@@ -1135,14 +1170,14 @@ func (bif bif) Reduce(ctx context.Context, args ...any) (any, error) {
 	case string:
 		fun, ok = bif[arg]
 		if !ok {
-			return nil, fmt.Errorf("function %s not supported", arg)
+			return nil, newErrorAt(CodeUnknownFunction, -1, arg, "function %s not supported", arg)
 		}
 	case bifFunc:
 		fun = arg
 	case func(context.Context, ...any) (any, error):
 		fun = arg
 	default:
-		return nil, fmt.Errorf("second argument should be a function identifier or a function")
+		return nil, newError(CodeArgumentType, "second argument should be a function identifier or a function")
 	}
 
 	var accumulator any
@@ -1171,7 +1206,7 @@ func (bif bif) Reduce(ctx context.Context, args ...any) (any, error) {
 // Reverse Reverses a string or array.
 func (bif bif) Reverse(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("reverse function expects a single argument")
+		return nil, newError(CodeArgumentCount, "reverse function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1189,14 +1224,14 @@ func (bif bif) Reverse(ctx context.Context, args ...any) (any, error) {
 		}
 		return reversed, nil
 	default:
-		return nil, fmt.Errorf("reverse function expects a string or array argument")
+		return nil, newError(CodeArgumentType, "reverse function expects a string or array argument")
 	}
 }
 
 // Root Calculates the nth root of a number.
 func (bif bif) Root(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("root function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "root function expects exactly two arguments")
 	}
 
 	switch a := args[0].(type) {
@@ -1222,7 +1257,7 @@ func (bif bif) Root(ctx context.Context, args ...any) (any, error) {
 // Round Rounds a number to the nearest integer.
 func (bif bif) Round(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("round function expects a single argument")
+		return nil, newError(CodeArgumentCount, "round function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1231,14 +1266,14 @@ func (bif bif) Round(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return int(math.Round(arg)), nil
 	default:
-		return nil, fmt.Errorf("round function expects a number argument")
+		return nil, newError(CodeArgumentType, "round function expects a number argument")
 	}
 }
 
 // Sha256 Calculates the SHA-256 hash of the input
 func (bif bif) Sha256(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("sha256 function expects a single argument")
+		return nil, newError(CodeArgumentCount, "sha256 function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1255,14 +1290,14 @@ func (bif bif) Sha256(ctx context.Context, args ...any) (any, error) {
 		_, _ = io.WriteString(h, fmt.Sprintf("%f", arg))
 		return string(h.Sum(nil)), nil
 	default:
-		return nil, fmt.Errorf("sha256 function expects a string argument")
+		return nil, newError(CodeArgumentType, "sha256 function expects a string argument")
 	}
 }
 
 // Sha512 Calculates the SHA-512 hash of the input.
 func (bif bif) Sha512(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("sha512 function expects a single argument")
+		return nil, newError(CodeArgumentCount, "sha512 function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1279,14 +1314,14 @@ func (bif bif) Sha512(ctx context.Context, args ...any) (any, error) {
 		_, _ = io.WriteString(h, fmt.Sprintf("%f", arg))
 		return string(h.Sum(nil)), nil
 	default:
-		return nil, fmt.Errorf("sha512 function expects a string argument")
+		return nil, newError(CodeArgumentType, "sha512 function expects a string argument")
 	}
 }
 
 // Shuffle Shuffles an array.
 func (bif bif) Shuffle(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("shuffle function expects a single argument")
+		return nil, newError(CodeArgumentCount, "shuffle function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1298,14 +1333,14 @@ func (bif bif) Shuffle(ctx context.Context, args ...any) (any, error) {
 		}
 		return shuffled, nil
 	default:
-		return nil, fmt.Errorf("shuffle function expects an array argument")
+		return nil, newError(CodeArgumentType, "shuffle function expects an array argument")
 	}
 }
 
 // Sin Calculates the sine of an angle in radians.
 func (bif bif) Sin(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("sin function expects a single argument")
+		return nil, newError(CodeArgumentCount, "sin function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1314,14 +1349,14 @@ func (bif bif) Sin(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Sin(arg), nil
 	default:
-		return nil, fmt.Errorf("sin function expects a number argument")
+		return nil, newError(CodeArgumentType, "sin function expects a number argument")
 	}
 }
 
 // Sinh Calculates the hyperbolic sine of a number.
 func (bif bif) Sinh(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("sinh function expects a single argument")
+		return nil, newError(CodeArgumentCount, "sinh function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1330,42 +1365,42 @@ func (bif bif) Sinh(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Sinh(arg), nil
 	default:
-		return nil, fmt.Errorf("sinh function expects a number argument")
+		return nil, newError(CodeArgumentType, "sinh function expects a number argument")
 	}
 }
 
 // Slice Returns a portion of an array.
 func (bif bif) Slice(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 3 {
-		return nil, fmt.Errorf("slice function expects exactly three arguments")
+		return nil, newError(CodeArgumentCount, "slice function expects exactly three arguments")
 	}
 
 	switch arg := args[0].(type) {
 	case []any:
 		start, ok := args[1].(int)
 		if !ok {
-			return nil, fmt.Errorf("slice function expects an int as the second argument")
+			return nil, newError(CodeArgumentType, "slice function expects an int as the second argument")
 		}
 
 		end, ok := args[2].(int)
 		if !ok {
-			return nil, fmt.Errorf("slice function expects an int as the third argument")
+			return nil, newError(CodeArgumentType, "slice function expects an int as the third argument")
 		}
 
 		if start < 0 || end > len(arg) || start > end {
-			return nil, fmt.Errorf("slice function range %d to %d is invalid for an array of length %d", start, end, len(arg))
+			return nil, newError(CodeArgumentValue, "slice function range %d to %d is invalid for an array of length %d", start, end, len(arg))
 		}
 
 		return arg[start:end], nil
 	default:
-		return nil, fmt.Errorf("slice function expects an array argument")
+		return nil, newError(CodeArgumentType, "slice function expects an array argument")
 	}
 }
 
 // Sort Sorts an array.
 func (bif bif) Sort(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("sort function expects a single argument")
+		return nil, newError(CodeArgumentCount, "sort function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1403,16 +1438,17 @@ func (bif bif) Sort(ctx context.Context, args ...any) (any, error) {
 			sort.Strings(strings)
 			return strings, nil
 		}
-		return nil, fmt.Errorf("sort function expects an array of only numbers or only strings")
+		return nil, newError(CodeArgumentType, "sort function expects an array of only numbers or only strings")
 	default:
-		return nil, fmt.Errorf("sort function expects an array argument")
+		return nil, newError(CodeArgumentType, "sort function expects an array argument")
 	}
 }
 
 // StdDev Calculates the standard deviation of two or more numbers.
 func (bif bif) StdDev(ctx context.Context, args ...any) (any, error) {
-	if len(args) < 1 {
-		return nil, fmt.Errorf("stddev function expects at least one argument")
+	args, err := listArguments("stddev", 1, args)
+	if err != nil {
+		return nil, err
 	}
 
 	var sum float64
@@ -1423,7 +1459,7 @@ func (bif bif) StdDev(ctx context.Context, args ...any) (any, error) {
 		case float64:
 			sum += a
 		default:
-			return nil, fmt.Errorf("stddev function expects number arguments")
+			return nil, newError(CodeArgumentType, "stddev function expects number arguments")
 		}
 	}
 
@@ -1445,7 +1481,7 @@ func (bif bif) StdDev(ctx context.Context, args ...any) (any, error) {
 // Sub Subtracts two numbers.
 func (bif bif) Sub(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 2 {
-		return nil, fmt.Errorf("sub function expects exactly two arguments")
+		return nil, newError(CodeArgumentCount, "sub function expects exactly two arguments")
 	}
 
 	switch a := args[0].(type) {
@@ -1470,7 +1506,7 @@ func (bif bif) Sub(ctx context.Context, args ...any) (any, error) {
 // Sqrt Calculates the square root of a number.
 func (bif bif) Sqrt(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("time function expects a single argument")
+		return nil, newError(CodeArgumentCount, "time function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1479,14 +1515,14 @@ func (bif bif) Sqrt(ctx context.Context, args ...any) (any, error) {
 	case int:
 		return math.Sqrt(float64(arg)), nil
 	default:
-		return nil, fmt.Errorf("sqrt function expects a number argument")
+		return nil, newError(CodeArgumentType, "sqrt function expects a number argument")
 	}
 }
 
 // Sum Returns the sum of two or more numbers.
 func (bif bif) Sum(ctx context.Context, args ...any) (any, error) {
 	if len(args) < 1 {
-		return nil, fmt.Errorf("sum function expects a single argument")
+		return nil, newError(CodeArgumentCount, "sum function expects a single argument")
 	}
 
 	var sum float64
@@ -1508,7 +1544,7 @@ func (bif bif) Sum(ctx context.Context, args ...any) (any, error) {
 			}
 			sum += ssum.(float64)
 		default:
-			return nil, fmt.Errorf("sum function expects number arguments")
+			return nil, newError(CodeArgumentType, "sum function expects number arguments")
 		}
 	}
 
@@ -1518,7 +1554,7 @@ func (bif bif) Sum(ctx context.Context, args ...any) (any, error) {
 // Unique Returns unique elements from an array.
 func (bif bif) Unique(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("unique function expects a single argument")
+		return nil, newError(CodeArgumentCount, "unique function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1527,7 +1563,7 @@ func (bif bif) Unique(ctx context.Context, args ...any) (any, error) {
 		var result []any
 		for _, a := range arg {
 			if !reflect.ValueOf(a).Comparable() {
-				return nil, fmt.Errorf("unique function does not support elements of type %T", a)
+				return nil, newError(CodeArgumentType, "unique function does not support elements of type %T", a)
 			}
 
 			if !unique[a] {
@@ -1537,14 +1573,14 @@ func (bif bif) Unique(ctx context.Context, args ...any) (any, error) {
 		}
 		return result, nil
 	default:
-		return nil, fmt.Errorf("unique function expects an array argument")
+		return nil, newError(CodeArgumentType, "unique function expects an array argument")
 	}
 }
 
 // Tan Calculates the tangent of an angle in radians.
 func (bif bif) Tan(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("tan function expects a single argument")
+		return nil, newError(CodeArgumentCount, "tan function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1553,14 +1589,14 @@ func (bif bif) Tan(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Tan(arg), nil
 	default:
-		return nil, fmt.Errorf("tan function expects a number argument")
+		return nil, newError(CodeArgumentType, "tan function expects a number argument")
 	}
 }
 
 // Tanh Calculates the hyperbolic tangent of a number.
 func (bif bif) Tanh(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("tanh function expects a single argument")
+		return nil, newError(CodeArgumentCount, "tanh function expects a single argument")
 	}
 
 	switch arg := args[0].(type) {
@@ -1569,32 +1605,33 @@ func (bif bif) Tanh(ctx context.Context, args ...any) (any, error) {
 	case float64:
 		return math.Tanh(arg), nil
 	default:
-		return nil, fmt.Errorf("tanh function expects a number argument")
+		return nil, newError(CodeArgumentType, "tanh function expects a number argument")
 	}
 }
 
 // Time Parses a string into a time.
 func (bif bif) Time(ctx context.Context, args ...any) (any, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("time function expects a single argument")
+		return nil, newError(CodeArgumentCount, "time function expects a single argument")
 	}
 
 	st, ok := args[0].(string)
 	if !ok {
-		return nil, fmt.Errorf("time function expects a string argument")
+		return nil, newError(CodeArgumentType, "time function expects a string argument")
 	}
 
 	t, err := time.Parse(time.TimeOnly, st)
 	if err != nil {
-		return nil, err
+		return nil, newError(CodeArgumentValue, "%w", err)
 	}
 	return t, nil
 }
 
 // Variance Calculates the variance of two or more numbers.
 func (bif bif) Variance(ctx context.Context, args ...any) (any, error) {
-	if len(args) < 2 {
-		return nil, fmt.Errorf("variance function expects at least two arguments")
+	args, err := listArguments("variance", 2, args)
+	if err != nil {
+		return nil, err
 	}
 
 	var sum float64
@@ -1605,7 +1642,7 @@ func (bif bif) Variance(ctx context.Context, args ...any) (any, error) {
 		case float64:
 			sum += a
 		default:
-			return nil, fmt.Errorf("variance function expects number arguments")
+			return nil, newError(CodeArgumentType, "variance function expects number arguments")
 		}
 	}
 

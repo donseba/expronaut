@@ -1,7 +1,6 @@
 package expronaut
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 )
@@ -46,7 +45,7 @@ func (p *Parser) logicalOr() ASTNode {
 	for p.match(TokenTypeOr) {
 		operator := p.previous()
 		right := p.logicalAnd()
-		node = &LogicalOperationNode{Left: node, Operator: operator.Type, Right: right}
+		node = &LogicalOperationNode{Left: node, Operator: operator.Type, Right: right, token: operator}
 	}
 
 	return node
@@ -59,7 +58,7 @@ func (p *Parser) logicalAnd() ASTNode {
 	for p.match(TokenTypeAnd) {
 		operator := p.previous()
 		right := p.equality()
-		node = &LogicalOperationNode{Left: node, Operator: operator.Type, Right: right}
+		node = &LogicalOperationNode{Left: node, Operator: operator.Type, Right: right, token: operator}
 	}
 
 	return node
@@ -72,7 +71,7 @@ func (p *Parser) equality() ASTNode {
 	for p.match(TokenTypeEqual, TokenTypeNotEqual) {
 		operator := p.previous()
 		right := p.comparison()
-		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right}
+		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right, token: operator}
 	}
 
 	return node
@@ -85,7 +84,7 @@ func (p *Parser) comparison() ASTNode {
 	for p.match(TokenTypeGreaterThan, TokenTypeGreaterThanOrEqual, TokenTypeLessThan, TokenTypeLessThanOrEqual) {
 		operator := p.previous()
 		right := p.shift()
-		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right}
+		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right, token: operator}
 	}
 
 	return node
@@ -98,7 +97,7 @@ func (p *Parser) shift() ASTNode {
 	for p.match(TokenTypeLeftShift, TokenTypeRightShift) {
 		operator := p.previous()
 		right := p.addition()
-		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right}
+		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right, token: operator}
 	}
 
 	return node
@@ -111,7 +110,7 @@ func (p *Parser) addition() ASTNode {
 	if p.check(TokenTypePlus) || p.check(TokenTypeMinus) {
 		// A leading sign applies to the whole first term.
 		operator := p.advance()
-		node = &BinaryOperationNode{Left: &IntLiteralNode{Value: 0}, Operator: operator.Type, Right: p.multiplication()}
+		node = &BinaryOperationNode{Left: &IntLiteralNode{Value: 0}, Operator: operator.Type, Right: p.multiplication(), token: operator}
 	} else {
 		node = p.multiplication()
 	}
@@ -119,7 +118,7 @@ func (p *Parser) addition() ASTNode {
 	for p.match(TokenTypePlus, TokenTypeMinus) {
 		operator := p.previous()
 		right := p.multiplication()
-		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right}
+		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right, token: operator}
 	}
 
 	return node
@@ -132,7 +131,7 @@ func (p *Parser) multiplication() ASTNode {
 	for p.match(TokenTypeMultiply, TokenTypeDivide, TokenTypeModulo, TokenTypeDivideInteger) {
 		operator := p.previous()
 		right := p.functions()
-		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right}
+		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right, token: operator}
 	}
 
 	return node
@@ -144,11 +143,12 @@ func (p *Parser) functions() ASTNode {
 	defer func() { p.depth-- }()
 
 	if p.depth > maxDepth {
-		return p.fail(fmt.Errorf("expression is nested too deeply at offset %d", p.peek().Pos))
+		return p.fail(newErrorAt(CodeTooDeep, p.peek().Pos, "", "expression is nested too deeply at offset %d", p.peek().Pos))
 	}
 
 	if p.match(TokenTypeMinus) {
-		return &BinaryOperationNode{Left: &IntLiteralNode{Value: 0}, Operator: TokenTypeMinus, Right: p.functions()}
+		operator := p.previous()
+		return &BinaryOperationNode{Left: &IntLiteralNode{Value: 0}, Operator: operator.Type, Right: p.functions(), token: operator}
 	}
 
 	node := p.primary()
@@ -156,7 +156,7 @@ func (p *Parser) functions() ASTNode {
 	for p.match(TokenTypeExponent) {
 		operator := p.previous()
 		right := p.functions()
-		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right}
+		node = &BinaryOperationNode{Left: node, Operator: operator.Type, Right: right, token: operator}
 	}
 
 	return node
@@ -182,13 +182,17 @@ func (p *Parser) primary() ASTNode {
 	case p.match(TokenTypeBool):
 		return &BooleanLiteralNode{Value: parseBool(p.previous().Literal)}
 	case p.match(TokenTypeVariable):
-		return &VariableNode{Name: p.previous().Literal}
+		variable := p.previous()
+		if p.match(TokenTypeColon) {
+			return p.cellRange(variable)
+		}
+		return &VariableNode{Name: variable.Literal, token: variable}
 	case p.match(TokenTypeParenLeft):
 		expr := p.expression()
 		p.consume(TokenTypeParenRight, "expected ')' after expression")
 		return expr
 	case p.match(TokenTypeFunction):
-		funcName := p.previous().Literal
+		function := p.previous()
 		var arguments []ASTNode
 
 		p.consume(TokenTypeParenLeft, "expected '(' after function")
@@ -209,7 +213,7 @@ func (p *Parser) primary() ASTNode {
 		// After parsing all arguments, expect the closing parenthesis.
 		p.consume(TokenTypeParenRight, "expected ')' after arguments to function")
 
-		return &FunctionCallNode{FunctionName: funcName, Arguments: arguments}
+		return &FunctionCallNode{FunctionName: function.Literal, Arguments: arguments, token: function}
 	case p.match(TokenTypeArray):
 		var elements []ASTNode
 		arrayType := arrayType(p.previous().Literal)
@@ -234,7 +238,19 @@ func (p *Parser) primary() ASTNode {
 		return &ArrayNode{Type: arrayType, Elements: elements}
 	}
 
-	return p.fail(fmt.Errorf("expected a value, got %s", describe(p.peek())))
+	return p.fail(newErrorAt(CodeMissingValue, p.peek().Pos, p.peek().Literal, "expected a value, got %s", describe(p.peek())))
+}
+
+// cellRange parses the rest of a range such as A1:B3, after the colon.
+func (p *Parser) cellRange(first Token) ASTNode {
+	node := &RangeNode{First: first.Literal, Last: p.peek().Literal}
+	p.match(TokenTypeVariable) // anything else is not a cell
+
+	if _, err := node.cells(); err != nil {
+		first.Literal = node.String()
+		return p.fail(locate(err, first))
+	}
+	return node
 }
 
 // previous returns the previous token.
@@ -254,7 +270,7 @@ func (p *Parser) fail(err error) ASTNode {
 }
 
 func (p *Parser) failNumber(tok Token) ASTNode {
-	return p.fail(fmt.Errorf("number %s is out of range at offset %d", tok.Literal, tok.Pos))
+	return p.fail(newErrorAt(CodeNumberOutOfRange, tok.Pos, tok.Literal, "number %s is out of range at offset %d", tok.Literal, tok.Pos))
 }
 
 // describe returns a description of a token for use in error messages.
@@ -265,10 +281,17 @@ func describe(tok Token) string {
 	return fmt.Sprintf("%q at offset %d", tok.Literal, tok.Pos)
 }
 
+var brackets = map[TokenType]string{
+	TokenTypeParenLeft:  "(",
+	TokenTypeParenRight: ")",
+	TokenTypeArrayStart: "[",
+	TokenTypeArrayEnd:   "]",
+}
+
 // consume expects the next token to be of a given type and consumes it, or records an error.
 func (p *Parser) consume(tokenType TokenType, message string) {
 	if !p.match(tokenType) {
-		p.fail(fmt.Errorf("%s, got %s", message, describe(p.peek())))
+		p.fail(newErrorAt(CodeMissingBracket, p.peek().Pos, brackets[tokenType], "%s, got %s", message, describe(p.peek())))
 	}
 }
 
@@ -318,13 +341,13 @@ func (p *Parser) Parse() ASTNode {
 	}
 
 	if p.isAtEnd() {
-		return p.fail(errors.New("expression is empty"))
+		return p.fail(newErrorAt(CodeEmptyExpression, 0, "", "expression is empty"))
 	}
 
 	node := p.expression() // Start parsing from the highest level of precedence.
 
 	if !p.isAtEnd() {
-		return p.fail(fmt.Errorf("unexpected %s", describe(p.peek())))
+		return p.fail(newErrorAt(CodeUnexpectedToken, p.peek().Pos, p.peek().Literal, "unexpected %s", describe(p.peek())))
 	}
 
 	if len(p.errors) > 0 {

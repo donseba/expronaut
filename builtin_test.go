@@ -320,6 +320,9 @@ func TestBif_Env(t *testing.T) {
 		t.Skip("could not set environment variable")
 	}
 
+	RegisterFunction("env", BuiltinFunctions.Env)
+	defer delete(BuiltinFunctions, "env")
+
 	input := `env("TEST42")`
 	lexer := NewLexer(input)
 

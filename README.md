@@ -85,7 +85,7 @@ Expronaut transforms your intricate expressions into results or Go template stri
 - **+ (Addition):** Adds two numbers.
 - **- (Subtraction):** Subtracts the second number from the first.
 - **\* (Multiplication):** Multiplies two numbers.
-- **/ (Division):** Divides the first number by the second. Performs floating-point division.
+- **/ (Division):** Divides the first number by the second. `5 / 2` is 2.5, and `6 / 2` is the integer 3.
 - **// (Integer Division):** Divides the first number by the second, discarding any remainder to return an integer result.
 - **% (Modulo):** Returns the remainder of dividing the first number by the second.
 - **^ (Exponentiation):** Raises the first number to the power of the second. ( ** is a valid alternative.)
@@ -140,7 +140,8 @@ Expronaut transforms your intricate expressions into results or Go template stri
 - 
 - **rand (Random):** Generates a random number (Considered as a function call, `rand(1, 10)`). The first argument is the minimum value. The second argument is the maximum value.
 - **len (Length):** Returns the length of a string or array (Considered as a function call, `len("hello")`).
-- **env (Environment):** Gets an environment variable (Considered as a function call, `env("HOME")`). The argument is the environment variable to get.
+- **if (Condition):** Returns the second argument when the condition is true and the third argument otherwise (Considered as a function call, `if(x == 0, 0, 10 / x)`). Only the returned argument is evaluated.
+- **env (Environment):** Gets an environment variable (Considered as a function call, `env("HOME")`). The argument is the environment variable to get. This function is off by default, because environment variables often hold secrets. Turn it on with `expronaut.RegisterFunction("env", expronaut.BuiltinFunctions.Env)`, only when you trust every expression.
 
 
 ### statistical functions
@@ -259,7 +260,6 @@ func init() {
     
     // utility functions
     b["len"] = b.Len // length of a string or array
-    b["env"] = b.Env // get an environment variable
     
     // hashing functions
     b["sha256"] = b.Sha256 // SHA-256 hash
@@ -333,6 +333,25 @@ Born from the essential need to decode and execute expressions within the intric
 With Expronaut, embark on a voyage where logic seamlessly melds with magic, crafting a world brimming with limitless possibilities. Here, expressions aren't just evaluated—they're brought to life, setting the stage for an epic journey of coding sorcery and innovation.
 
 Let your curiosity be your compass as you navigate through the wonders of Expronaut. Here, in the confluence of practicality and imagination, your Go projects will find their wings. The quest begins now.
+
+## Ranges of cells
+`A1:B3` is the array of the variables `A1`, `B1`, `A2`, `B2`, `A3` and `B3`, for use in functions such as `sum`, `mean`, `median`, `min` and `max`. Cells that are not defined or `nil` are left out. A range has at most 100,000 cells.
+```go
+ctx := expronaut.SetVariables(context.Background(), map[string]any{"A1": 1, "A2": 2, "A5": 6})
+out, err := expronaut.Evaluate(ctx, `mean(A1:A5)`) // 3
+```
+
+## Errors
+Errors in an expression are of type `*expronaut.Error`. Use its `Code` to show your own or a translated message. `Detail` is the part of the expression it is about, and `Offset` its position in bytes, or -1 when that is not known.
+```go
+_, err := expronaut.Evaluate(ctx, `A1 + total`)
+
+var e *expronaut.Error
+if errors.As(err, &e) && e.Code == expronaut.CodeUnknownVariable {
+	fmt.Println(e.Detail, e.Offset) // total 5
+}
+```
+All codes are listed in [errors.go](errors.go). Errors of custom functions are returned as they are.
 
 ## Custom functions
 Add your own functions with `RegisterFunction`, for example to call an external service:
