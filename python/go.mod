@@ -1,5 +1,5 @@
 module github.com/donseba/expronaut/python
 
-go 1.23
+go 1.27.5
 
-require github.com/donseba/gpython v0.0.0-20261229221450-a85545a43b7a
+require github.com/donseba/gpython v0.0.0-20261229222515-f0b516744862
