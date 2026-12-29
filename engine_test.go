@@ -109,3 +109,42 @@ func TestRunWithErrors(t *testing.T) {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
+
+func TestFunctionVariables(t *testing.T) {
+	failure := errors.New("not found")
+	ctx := SetVariables(context.Background(), map[string]any{
+		"find": func(_ context.Context, args ...any) (any, error) {
+			if len(args) != 1 || args[0] != 12 {
+				return nil, failure
+			}
+			return "Ann", nil
+		},
+		"sum":   func(context.Context, ...any) (any, error) { return "own", nil },
+		"total": BuiltinFunctions["sum"],
+		"max":   5,
+		"none":  (func(context.Context, ...any) (any, error))(nil),
+	})
+
+	for script, expected := range map[string]any{
+		"find(12)":               "Ann",
+		"sum(1, 2)":              "own",
+		"total(1, 2)":            3,
+		"max(1, 2) + max":        7,
+		"f = find\nf(3 * 4)":     "Ann",
+		"if(true, 1, find('x'))": 1,
+	} {
+		if result, err := RunWith(ctx, "expronaut", script); err != nil || !equalNumber(result.Value, expected) && result.Value != expected {
+			t.Errorf("%s: expected %v, got %v, %v", script, expected, result.Value, err)
+		}
+	}
+
+	if _, err := Evaluate(ctx, "find(1)"); err != failure {
+		t.Errorf("unexpected error: %v", err)
+	}
+	for _, name := range []string{"none", "unknown"} {
+		var e *Error
+		if _, err := Evaluate(ctx, name+"()"); !errors.As(err, &e) || e.Code != CodeUnknownFunction {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}
+}

@@ -24,23 +24,28 @@ const (
 	maxDepth     = 100    // arrays and objects inside each other
 )
 
+// function is a Go function that a script can call.
+type function = func(ctx context.Context, args ...any) (any, error)
+
 var errTooLarge = errors.New("value is too large, or contains itself")
 
 type engine struct{}
 
 // Engine returns the engine to use with expronaut.Plugin. Scripts have the standard
 // JavaScript objects and console.log, but no access to files, the network or the
-// system. The memory they use is not limited.
+// system, other than with the functions they are given. The memory they use is not limited.
 func Engine() engine { return engine{} }
 
 // scriptError is an error with the line in the script it is on.
 type scriptError struct {
 	message string
 	line    int
+	cause   error // the error of a Go function
 }
 
 func (e *scriptError) Error() string { return e.message }
 func (e *scriptError) Line() int     { return e.line }
+func (e *scriptError) Unwrap() error { return e.cause }
 
 // Run runs the script and returns the value of its last statement. When that is
 // a promise that is settled, its result is used.
@@ -56,6 +61,7 @@ func (engine) Run(ctx context.Context, script string, variables map[string]any) 
 
 	r := &session{ctx: ctx, vm: goja.New()}
 	r.vm.SetMaxCallStackSize(maxCallStack)
+	r.newError, r.newDate = r.vm.Get("Error"), r.vm.Get("Date")
 
 	for name, value := range variables {
 		size := maxValues
@@ -86,6 +92,13 @@ type session struct {
 	ctx    context.Context
 	vm     *goja.Runtime
 	output strings.Builder
+
+	// Kept from before the script starts, which can replace them.
+	newError, newDate goja.Value
+
+	// The last error of a Go function, and what was thrown in the script for it.
+	failure error
+	thrown  *goja.Object
 }
 
 func (r *session) addConsole() {
@@ -162,7 +175,8 @@ func (r *session) result(value goja.Value) (result any, err error) {
 	if promise := toPromise(value); promise != nil {
 		switch promise.State() {
 		case goja.PromiseStateRejected:
-			return nil, &scriptError{message: r.safeString(promise.Result())}
+			reason := promise.Result()
+			return nil, &scriptError{message: r.safeString(reason), cause: r.cause(reason)}
 		case goja.PromiseStateFulfilled:
 			value = promise.Result()
 		default:
@@ -245,7 +259,7 @@ func (r *session) toJS(value reflect.Value, depth int, size *int) (goja.Value, e
 		return goja.Null(), nil
 	}
 	if date, ok := value.Interface().(time.Time); ok {
-		return r.vm.New(r.vm.Get("Date"), r.vm.ToValue(date.UnixMilli()))
+		return r.vm.New(r.newDate, r.vm.ToValue(date.UnixMilli()))
 	}
 
 	switch value.Kind() {
@@ -264,6 +278,11 @@ func (r *session) toJS(value reflect.Value, depth int, size *int) (goja.Value, e
 		return r.vm.ToValue(int64(value.Uint())), nil
 	case reflect.Float32, reflect.Float64:
 		return r.vm.ToValue(value.Float()), nil
+	case reflect.Func:
+		if value.IsNil() || !value.CanConvert(reflect.TypeFor[function]()) {
+			break
+		}
+		return r.toFunction(value.Convert(reflect.TypeFor[function]()).Interface().(function)), nil
 	case reflect.Slice, reflect.Array:
 		elements := make([]any, value.Len())
 		for i := range elements {
@@ -293,6 +312,74 @@ func (r *session) toJS(value reflect.Value, depth int, size *int) (goja.Value, e
 	return nil, fmt.Errorf("type %s is not supported", value.Type())
 }
 
+// toFunction returns a function that calls f with copies of the arguments. An error
+// of f is thrown as an Error with its message, the script gets nothing else of it.
+func (r *session) toFunction(f function) goja.Value {
+	result := r.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		value, err := r.call(f, call.Arguments)
+		if err != nil {
+			r.throw(err)
+		}
+		return value
+	}).(*goja.Object)
+
+	// The default is the name of the function in this package.
+	_ = result.DefineDataProperty("name", r.vm.ToValue(""), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	return result
+}
+
+func (r *session) call(f function, arguments []goja.Value) (goja.Value, error) {
+	size := maxValues
+	args := make([]any, len(arguments))
+	for i, argument := range arguments {
+		var err error
+		if args[i], err = r.toGo(argument, 0, &size); err != nil {
+			return nil, fmt.Errorf("argument %d can not be used: %w", i+1, err)
+		}
+	}
+
+	result, err := callGo(r.ctx, f, args)
+	if err != nil {
+		return nil, err
+	}
+
+	size = maxValues
+	value, err := r.toJS(reflect.ValueOf(result), 0, &size)
+	if err != nil {
+		return nil, fmt.Errorf("result can not be used: %w", err)
+	}
+	return value, nil
+}
+
+// callGo turns a panic of f into an error, a script may not stop the program.
+func callGo(ctx context.Context, f function, args []any) (result any, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			result, err = nil, fmt.Errorf("function failed: %v", r)
+		}
+	}()
+
+	return f(ctx, args...)
+}
+
+// throw stops the script with an error it can catch.
+func (r *session) throw(err error) {
+	thrown, failure := r.vm.New(r.newError, r.vm.ToValue(err.Error()))
+	if failure != nil {
+		panic(r.vm.ToValue(err.Error()))
+	}
+	r.failure, r.thrown = err, thrown
+	panic(thrown)
+}
+
+// cause returns the error of the Go function that a value was thrown for, if there is one.
+func (r *session) cause(value goja.Value) error {
+	if object, ok := value.(*goja.Object); ok && object == r.thrown {
+		return r.failure
+	}
+	return nil
+}
+
 // safeString returns the text of a thrown value, whose toString can fail as well.
 func (r *session) safeString(value goja.Value) string {
 	text := "unknown error"
@@ -306,7 +393,7 @@ func (r *session) runtimeError(err error) error {
 		return err // interrupted, or too many calls inside each other
 	}
 
-	result := &scriptError{message: "unknown error"}
+	result := &scriptError{message: "unknown error", cause: r.cause(exception.Value())}
 	for _, frame := range exception.Stack() {
 		if line := frame.Position().Line; line > 0 {
 			result.line = line

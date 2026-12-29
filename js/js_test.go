@@ -152,3 +152,87 @@ func TestIsStopped(t *testing.T) {
 		})
 	}
 }
+
+var errNotFound = errors.New("not found")
+
+type named func(context.Context, ...any) (any, error)
+
+func functions(got *[]any) map[string]any {
+	return map[string]any{
+		"find": func(ctx context.Context, args ...any) (any, error) {
+			*got = args
+			if len(args) == 0 {
+				return nil, errNotFound
+			}
+			return map[string]any{"name": "Ann", "orders": []int{5, 7}}, nil
+		},
+		"named":  named(func(context.Context, ...any) (any, error) { return nil, nil }),
+		"tools":  map[string]any{"two": func(context.Context, ...any) (any, error) { return 2, nil }},
+		"panics": func(context.Context, ...any) (any, error) { panic("oops") },
+		"broken": func(context.Context, ...any) (any, error) { return struct{}{}, nil },
+		"wait":   func(ctx context.Context, _ ...any) (any, error) { <-ctx.Done(); return nil, ctx.Err() },
+	}
+}
+
+func TestFunctions(t *testing.T) {
+	tests := []struct {
+		script   string
+		expected any
+		args     []any
+	}{
+		{"const c = find(12, 'a', undefined, [1.5, {b: true}]); c.name + c.orders[1]", "Ann7",
+			[]any{12, "a", nil, []any{1.5, map[string]any{"b": true}}}},
+		{"named()", nil, nil},
+		{"[1, 2].map(tools.two)", []any{2, 2}, nil},
+		{"let m; try { find() } catch (e) { m = e.message + (e instanceof Error) + Object.keys(e) } m", "not foundtrue", []any{}},
+		{"(async () => (await find(1)).name)()", "Ann", []any{1}},
+		{"String(find)", "function () { [native code] }", nil},
+		{"let n = 0; for (let i = 0; i < 1000; i++) n += tools.two(); n", 2000, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.script, func(t *testing.T) {
+			var got []any
+			value, _, err := run(t, tt.script, functions(&got))
+			if err != nil || !reflect.DeepEqual(value, tt.expected) || !reflect.DeepEqual(got, tt.args) {
+				t.Errorf("unexpected result: %#v, %v, called with %#v", value, err, got)
+			}
+		})
+	}
+}
+
+func TestFunctionErrors(t *testing.T) {
+	tests := []struct {
+		script, message string
+		line            int
+		cause           error
+	}{
+		{"1\nfind()", "Error: not found", 2, errNotFound},
+		{"\ntry { find() } catch (e) { throw e }", "Error: not found", 2, errNotFound},
+		{"try { find() } catch (e) {}\nthrow new Error('own')", "Error: own", 2, nil},
+		{"(async () => { find() })()", "Error: not found", 0, errNotFound},
+		{"Error = null; find()", "Error: not found", 1, errNotFound},
+		{"\npanics()", "function failed: oops", 2, nil},
+		{"\nbroken()", "result can not be used: type struct {} is not supported", 2, nil},
+		{"const a = []; a[0] = a\nfind(1, a)", "argument 2 can not be used", 2, nil},
+		{"find(new Array(1e9))", "too large", 1, nil},
+		{"find({get a() { throw new Error('getter') }})", "Error: getter", 1, nil},
+		{"wait()", "deadline", 0, context.DeadlineExceeded},
+		{"for (;;) { try { wait() } catch (e) {} }", "deadline", 0, context.DeadlineExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.script, func(t *testing.T) {
+			var got []any
+			_, _, err := run(t, tt.script, functions(&got))
+			if err == nil || !strings.Contains(err.Error(), tt.message) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var located interface{ Line() int }
+			if tt.line > 0 && (!errors.As(err, &located) || located.Line() != tt.line) {
+				t.Errorf("unexpected line: %#v", err)
+			}
+			if tt.cause != nil && !errors.Is(err, tt.cause) || tt.cause == nil && errors.Is(err, errNotFound) {
+				t.Errorf("unexpected cause: %#v", err)
+			}
+		})
+	}
+}

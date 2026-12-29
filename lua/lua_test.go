@@ -149,3 +149,85 @@ func TestIsStopped(t *testing.T) {
 		})
 	}
 }
+
+var errNotFound = errors.New("not found")
+
+type named func(context.Context, ...any) (any, error)
+
+func functions(got *[]any) map[string]any {
+	return map[string]any{
+		"find": func(ctx context.Context, args ...any) (any, error) {
+			*got = args
+			if len(args) == 0 {
+				return nil, errNotFound
+			}
+			return map[string]any{"name": "Ann", "orders": []int{5, 7}}, nil
+		},
+		"named":  named(func(context.Context, ...any) (any, error) { return nil, nil }),
+		"tools":  map[string]any{"two": func(context.Context, ...any) (any, error) { return 2, nil }},
+		"panics": func(context.Context, ...any) (any, error) { panic("oops %d") },
+		"broken": func(context.Context, ...any) (any, error) { return struct{}{}, nil },
+		"wait":   func(ctx context.Context, _ ...any) (any, error) { <-ctx.Done(); return nil, ctx.Err() },
+	}
+}
+
+func TestFunctions(t *testing.T) {
+	tests := []struct {
+		script   string
+		expected any
+		args     []any
+	}{
+		{"local c = find(12, 'a', nil, {1.5, {b = true}})\nreturn c.name .. c.orders[2]", "Ann7",
+			[]any{12, "a", nil, []any{1.5, map[string]any{"b": true}}}},
+		{"named()", nil, nil},
+		{"tools.two() + tools.two()", 4, nil},
+		{"local ok, message = pcall(find)\nreturn message:match('not found')", "not found", []any{}},
+		{"coroutine.wrap(function() return find(1).name end)()", "Ann", []any{1}},
+		{"local n = 0\nfor i = 1, 1000 do n = n + tools.two() end\nreturn n", 2000, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.script, func(t *testing.T) {
+			var got []any
+			value, _, err := run(t, tt.script, functions(&got))
+			if err != nil || !reflect.DeepEqual(value, tt.expected) || !reflect.DeepEqual(got, tt.args) {
+				t.Errorf("unexpected result: %#v, %v, called with %#v", value, err, got)
+			}
+		})
+	}
+}
+
+func TestFunctionErrors(t *testing.T) {
+	tests := []struct {
+		script, message string
+		line            int
+		cause           error
+	}{
+		{"local a = 1\nfind()", "not found", 2, errNotFound},
+		{"local a = 1\nreturn find()", "not found", 2, errNotFound},
+		{"local a = 1\nlocal b = find()", "not found", 2, errNotFound},
+		{"local ok, message = pcall(function()\nfind() end)\nerror(message, 0)", "not found", 2, errNotFound},
+		{"pcall(find)\nerror('own')", "own", 2, nil},
+		{"coroutine.wrap(function()\nfind() end)()", "not found", 2, errNotFound},
+		{"\nlocal a = panics()", "function failed: oops %d", 2, nil},
+		{"\nlocal a = broken()", "result can not be used: type struct {} is not supported", 2, nil},
+		{"local a = {}\na[1] = a\nlocal b = find(1, a)", "argument 2 can not be used", 3, nil},
+		{"local a = wait()", "deadline", 0, context.DeadlineExceeded},
+		{"while true do pcall(wait) end", "deadline", 0, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.script, func(t *testing.T) {
+			var got []any
+			_, _, err := run(t, tt.script, functions(&got))
+			if err == nil || !strings.Contains(err.Error(), tt.message) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var located interface{ Line() int }
+			if tt.line > 0 && (!errors.As(err, &located) || located.Line() != tt.line) {
+				t.Errorf("unexpected line: %#v", err)
+			}
+			if tt.cause != nil && !errors.Is(err, tt.cause) || tt.cause == nil && errors.Is(err, errNotFound) {
+				t.Errorf("unexpected cause: %#v", err)
+			}
+		})
+	}
+}
