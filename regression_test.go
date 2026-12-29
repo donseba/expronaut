@@ -234,8 +234,24 @@ func TestValidInput(t *testing.T) {
 		{`sum(int[])`, 0.0},
 		{`sum(int[1, 2], 3)`, 6.0},
 		{`sort(int[])`, []any{}},
-		{`sort(int[3, 1, 2])`, []int{1, 2, 3}},
-		{`sort(float[2.5, 1])`, []float64{1, 2.5}},
+		{`sort(int[3, 1, 2])`, []any{1, 2, 3}},
+		{`sort(float[2.5, 1])`, []any{1.0, 2.5}},
+		{`sort(any[2.5, 1])`, []any{1.0, 2.5}},
+		{`sort(string["b", "a"])`, []any{"a", "b"}},
+
+		// the result of sort can be used in other functions
+		{`max(sort(int[3, 1, 2]))`, 3.0},
+		{`min(sort(int[3, 1, 2]))`, 1},
+		{`sum(sort(float[2.5, 1]))`, 3.5},
+		{`median(sort(int[3, 1, 2]))`, 2.0},
+		{`len(sort(int[3, 1, 2]))`, 3},
+		{`slice(sort(int[3, 1, 2]), 0, 2)`, []any{1, 2}},
+		{`reverse(sort(int[3, 1, 2]))`, []any{3, 2, 1}},
+		{`unique(sort(int[2, 1, 2]))`, []any{1, 2}},
+		{`sort(sort(int[3, 1, 2]))`, []any{1, 2, 3}},
+		{`map(sort(int[3, 1, 2]), "_x * 2")`, []any{2, 4, 6}},
+		{`filter(sort(int[3, 1, 2]), "x > 1")`, []any{2, 3}},
+		{`reduce(sort(int[3, 1, 2]), "sub")`, -4},
 		{`slice(list, 3, 3)`, []any{}},
 	}
 
