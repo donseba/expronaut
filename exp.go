@@ -15,6 +15,9 @@ func ToGoTemplate(comparison string) string {
 	return tree.GoTemplate()
 }
 
+// SetVariables returns a context with the variables an expression or script can use.
+// A variable of type func(context.Context, ...any) (any, error) can be called as a
+// function, and goes before a registered function with the same name.
 func SetVariables(ctx context.Context, variables map[string]any) context.Context {
 	return context.WithValue(ctx, ContextKey, variables)
 }

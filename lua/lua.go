@@ -30,23 +30,29 @@ const (
 	maxDepth     = 100     // tables inside each other
 )
 
+// function is a Go function that a script can call.
+type function = func(ctx context.Context, args ...any) (any, error)
+
 var errTooLarge = errors.New("value is too large, or contains itself")
 
 type engine struct{}
 
 // Engine returns the engine to use with expronaut.Plugin. Scripts have print and the
 // string, table, math and coroutine libraries, but no access to files, the network or
-// the system. The memory they use is not limited.
+// the system, other than with the functions they are given. The memory they use is
+// not limited.
 func Engine() engine { return engine{} }
 
 // scriptError is an error with the line in the script it is on.
 type scriptError struct {
 	message string
 	line    int
+	cause   error // the error of a Go function
 }
 
 func (e *scriptError) Error() string { return e.message }
 func (e *scriptError) Line() int     { return e.line }
+func (e *scriptError) Unwrap() error { return e.cause }
 
 // Run runs the script and returns what it returns, as an array when that is more
 // than one value. A script of a single expression does not need a return.
@@ -66,10 +72,11 @@ func (engine) Run(ctx context.Context, script string, variables map[string]any) 
 
 	var output strings.Builder
 	openLibraries(state, &output)
+	r := &session{ctx: ctx, state: state}
 
 	for name, value := range variables {
 		size := maxValues
-		converted, err := toLua(state, reflect.ValueOf(value), 0, &size)
+		converted, err := r.toLua(reflect.ValueOf(value), 0, &size)
 		if err != nil {
 			return nil, "", fmt.Errorf("variable %s can not be used: %w", name, err)
 		}
@@ -78,7 +85,7 @@ func (engine) Run(ctx context.Context, script string, variables map[string]any) 
 
 	state.Push(state.NewFunctionFromProto(proto))
 	if err := state.PCall(0, lua.MultRet, nil); err != nil {
-		return nil, output.String(), runtimeError(err)
+		return nil, output.String(), r.runtimeError(err)
 	}
 
 	size := maxValues
@@ -96,6 +103,16 @@ func (engine) Run(ctx context.Context, script string, variables map[string]any) 
 		return values[0], output.String(), nil
 	}
 	return values, output.String(), nil
+}
+
+// session is a single run of a script.
+type session struct {
+	ctx   context.Context
+	state *lua.LState
+
+	// The last error of a Go function, and its message in the script.
+	failure error
+	raised  string
 }
 
 func compile(script string) (*lua.FunctionProto, error) {
@@ -227,7 +244,7 @@ func tableToGo(table *lua.LTable, depth int, size *int) (any, error) {
 }
 
 // toLua copies a value, so that the script can not change the one it was given.
-func toLua(state *lua.LState, value reflect.Value, depth int, size *int) (lua.LValue, error) {
+func (r *session) toLua(value reflect.Value, depth int, size *int) (lua.LValue, error) {
 	*size--
 	if *size < 0 || depth > maxDepth {
 		return nil, errTooLarge
@@ -241,7 +258,7 @@ func toLua(state *lua.LState, value reflect.Value, depth int, size *int) (lua.LV
 
 	switch value.Kind() {
 	case reflect.Interface:
-		return toLua(state, value.Elem(), depth, size)
+		return r.toLua(value.Elem(), depth, size)
 	case reflect.Bool:
 		return lua.LBool(value.Bool()), nil
 	case reflect.String:
@@ -252,10 +269,15 @@ func toLua(state *lua.LState, value reflect.Value, depth int, size *int) (lua.LV
 		return lua.LNumber(value.Uint()), nil
 	case reflect.Float32, reflect.Float64:
 		return lua.LNumber(value.Float()), nil
+	case reflect.Func:
+		if value.IsNil() || !value.CanConvert(reflect.TypeFor[function]()) {
+			break
+		}
+		return r.toFunction(value.Convert(reflect.TypeFor[function]()).Interface().(function)), nil
 	case reflect.Slice, reflect.Array:
-		table := state.NewTable()
+		table := r.state.NewTable()
 		for i := range value.Len() {
-			element, err := toLua(state, value.Index(i), depth+1, size)
+			element, err := r.toLua(value.Index(i), depth+1, size)
 			if err != nil {
 				return nil, err
 			}
@@ -266,9 +288,9 @@ func toLua(state *lua.LState, value reflect.Value, depth int, size *int) (lua.LV
 		if value.Type().Key().Kind() != reflect.String {
 			break
 		}
-		table := state.NewTable()
+		table := r.state.NewTable()
 		for _, key := range value.MapKeys() {
-			field, err := toLua(state, value.MapIndex(key), depth+1, size)
+			field, err := r.toLua(value.MapIndex(key), depth+1, size)
 			if err != nil {
 				return nil, err
 			}
@@ -279,16 +301,69 @@ func toLua(state *lua.LState, value reflect.Value, depth int, size *int) (lua.LV
 	return nil, fmt.Errorf("type %s is not supported", value.Type())
 }
 
+// toFunction returns a function that calls f with copies of the arguments. An error
+// of f is raised as a text with its message, the script gets nothing else of it.
+func (r *session) toFunction(f function) lua.LValue {
+	return r.state.NewFunction(func(state *lua.LState) int { // the state of a coroutine is another one
+		value, err := r.call(f, state)
+		if err != nil {
+			r.failure, r.raised = err, state.Where(1)+" "+err.Error()
+			state.Error(lua.LString(r.raised), 0)
+		}
+		state.Push(value)
+		return 1
+	})
+}
+
+func (r *session) call(f function, state *lua.LState) (lua.LValue, error) {
+	size := maxValues
+	args := make([]any, state.GetTop())
+	for i := range args {
+		var err error
+		if args[i], err = toGo(state.Get(i+1), 0, &size); err != nil {
+			return nil, fmt.Errorf("argument %d can not be used: %w", i+1, err)
+		}
+	}
+
+	result, err := callGo(r.ctx, f, args)
+	if err != nil {
+		return nil, err
+	}
+
+	size = maxValues
+	value, err := r.toLua(reflect.ValueOf(result), 0, &size)
+	if err != nil {
+		return nil, fmt.Errorf("result can not be used: %w", err)
+	}
+	return value, nil
+}
+
+// callGo turns a panic of f into an error, a script may not stop the program.
+func callGo(ctx context.Context, f function, args []any) (result any, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			result, err = nil, fmt.Errorf("function failed: %v", r)
+		}
+	}()
+
+	return f(ctx, args...)
+}
+
 // position is the start of a message such as "script:2: attempt to call a nil value".
 var position = regexp.MustCompile(`^` + chunkName + `:(\d+): ?`)
 
 var atLine = regexp.MustCompile(` at line (\d+)$`)
 
-func runtimeError(err error) error {
+func (r *session) runtimeError(err error) error {
 	message := err.Error()
 	var failure *lua.ApiError
 	if errors.As(err, &failure) && failure.Object != nil {
 		message = failure.Object.String() // without the stack trace
+	}
+
+	var cause error
+	if r.failure != nil && message == r.raised {
+		cause = r.failure
 	}
 
 	line := 0
@@ -296,7 +371,7 @@ func runtimeError(err error) error {
 		line, _ = strconv.Atoi(parts[1])
 		message = message[len(parts[0]):]
 	}
-	return &scriptError{message: message, line: line}
+	return &scriptError{message: message, line: line, cause: cause}
 }
 
 func syntaxError(script string, err error) error {

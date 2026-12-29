@@ -358,8 +358,11 @@ func (n *FunctionCallNode) Evaluate(ctx context.Context) (any, error) {
 }
 
 func (n *FunctionCallNode) evaluate(ctx context.Context) (any, error) {
-	f, ok := BuiltinFunctions[n.FunctionName]
-	if !ok {
+	f := functionVariable(ctx, n.FunctionName)
+	if f == nil {
+		f = BuiltinFunctions[n.FunctionName]
+	}
+	if f == nil {
 		if n.FunctionName == "if" {
 			return n.evaluateIf(ctx)
 		}
@@ -376,6 +379,21 @@ func (n *FunctionCallNode) evaluate(ctx context.Context) (any, error) {
 	}
 
 	return f(ctx, args...)
+}
+
+// functionVariable returns the function passed with SetVariables, or nil when there is none.
+func functionVariable(ctx context.Context, name string) bifFunc {
+	if ctx == nil {
+		return nil
+	}
+	variables, _ := ctx.Value(ContextKey).(map[string]any)
+	switch f := variables[name].(type) {
+	case func(context.Context, ...any) (any, error):
+		return f
+	case bifFunc:
+		return f
+	}
+	return nil
 }
 
 // evaluateIf evaluates if(condition, then, else). It is not a builtin function,

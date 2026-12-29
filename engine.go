@@ -23,6 +23,10 @@ const maxScriptLength = 100000
 // be called by several goroutines at once. The output is what the script printed,
 // and is also returned when the script fails. An error can have a method
 // Line() int with the line it is on, starting at 1, or 0 when that is not known.
+//
+// A variable of type func(context.Context, ...any) (any, error) is a function the
+// script can call. When the script stops because of an error of that function, the
+// error that Run returns should wrap it.
 type Engine interface {
 	Run(ctx context.Context, script string, variables map[string]any) (value any, output string, err error)
 }
@@ -62,7 +66,7 @@ func Engines() []string {
 
 // RunWith runs a script with an engine that was added with Plugin, or with
 // "expronaut" for the language of Run. The script can use the variables passed
-// with SetVariables. The output is also returned when there is an error.
+// with SetVariables, and call the functions in it. The output is also returned when there is an error.
 //
 // The script is stopped at the deadline of the context, or after DefaultTimeLimit
 // when it has none.

@@ -371,9 +371,31 @@ fmt.Println(result.Value, result.Output) // 33.75 total: 37.5
 ```
 - The name `expronaut` runs the language of `Run`, and `Engines` lists all names.
 - `Value` is the last statement in JavaScript and what the script returns in Lua. `Output` is what it printed, also when there is an error.
-- Scripts get a copy of the variables, functions and structs can not be passed.
+- Scripts get a copy of the variables. Structs can not be passed, functions only as described below.
 - A script is stopped at the deadline of the context, or after 5 seconds when it has none.
 - Errors in a script have the code `script_failed`, and the `Line` when it is known.
+
+### Go functions in scripts
+A variable can also be a function, which the script calls like any other. This works in every language, and in `Evaluate` and `Run`:
+```go
+ctx := expronaut.SetVariables(context.Background(), map[string]any{
+	"findCustomer": func(ctx context.Context, args ...any) (any, error) {
+		if len(args) != 1 {
+			return nil, errors.New("findCustomer expects an id")
+		}
+		return map[string]any{"name": "Ann", "regular": true}, nil
+	},
+})
+result, err := expronaut.RunWith(ctx, "js", `
+const customer = findCustomer(12)
+customer.regular ? "Welcome back " + customer.name : "Welcome"
+`) // Welcome back Ann
+```
+- JavaScript and Lua only have the functions you pass, not the builtin ones and those of `RegisterFunction`. Pass `expronaut.BuiltinFunctions["round"]` to share one.
+- Whole numbers arrive as `int`, other numbers as `float64`, lists as `[]any` and objects as `map[string]any`. Return the same types. An empty table of Lua is a list.
+- Check the arguments, they come from the script. A script can also call a function many times.
+- The script can catch an error of the function, and sees its message. When it does not, `errors.Is` and `errors.As` find your error in the one of `RunWith`.
+- Use the `ctx` for slow work. A script can not be stopped while your function runs.
 
 You can add a language of your own with a type that has the `Run` method of `Engine`.
 
