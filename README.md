@@ -354,13 +354,9 @@ if(total > 30, total * 0.9, total)
 ## Other languages
 `RunWith` runs a script in another language, with an engine that is added with `Plugin`. JavaScript, Lua and Python are separate modules, so you only get what you use:
 ```sh
-go get github.com/donseba/expronaut/js   # JavaScript, with goja
-go get github.com/donseba/expronaut/lua  # Lua 5.1, with gopher-lua
-```
-Python uses a fork of gpython, so it needs a `replace` first:
-```sh
-go mod edit -replace=github.com/go-python/gpython=github.com/donseba/gpython@v0.0.0-20261229221014-0e7ba028ced9
-go get github.com/donseba/expronaut/python
+go get github.com/donseba/expronaut/js      # JavaScript, with goja
+go get github.com/donseba/expronaut/lua     # Lua 5.1, with gopher-lua
+go get github.com/donseba/expronaut/python  # Python, with gpython
 ```
 ```go
 expronaut.Plugin("js", js.Engine())

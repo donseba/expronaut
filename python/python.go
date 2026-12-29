@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-python/gpython/ast"
-	"github.com/go-python/gpython/compile"
-	"github.com/go-python/gpython/parser"
-	"github.com/go-python/gpython/py"
-	_ "github.com/go-python/gpython/stdlib"
+	"github.com/donseba/gpython/ast"
+	"github.com/donseba/gpython/compile"
+	"github.com/donseba/gpython/parser"
+	"github.com/donseba/gpython/py"
+	_ "github.com/donseba/gpython/stdlib"
 )
 
 const (
