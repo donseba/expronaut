@@ -118,7 +118,7 @@ func TestErrors(t *testing.T) {
 		{"\nimport os", "ImportError", 2},
 		{"\nimport sys", "ImportError", 2},
 		{"\n'x' * 10**9", "too much memory", 0},
-		{"while True: 'x' * 10**7", "too much memory", 0},
+		{"a = 'x' * 10**6\nwhile True: b = a + a", "too much memory", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.script, func(t *testing.T) {
