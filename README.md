@@ -351,6 +351,34 @@ if(total > 30, total * 0.9, total)
 - The expressions inside `map` and `filter` only see their own variables, not those of the script.
 - There are no loops, so a script runs every line at most once. A variable can hold at most 1,000,000 characters or values, and a cancelled context stops the script before the next line.
 
+## Other languages
+`RunWith` runs a script in another language, with an engine that is added with `Plugin`. JavaScript and Lua are separate modules, so you only get what you use:
+```sh
+go get github.com/donseba/expronaut/js   # JavaScript, with goja
+go get github.com/donseba/expronaut/lua  # Lua 5.1, with gopher-lua
+```
+```go
+expronaut.Plugin("js", js.Engine())
+expronaut.Plugin("lua", lua.Engine())
+
+ctx := expronaut.SetVariables(context.Background(), map[string]any{"price": 12.50})
+result, err := expronaut.RunWith(ctx, "js", `
+const total = price * 3
+console.log("total:", total)
+total > 30 ? total * 0.9 : total
+`)
+fmt.Println(result.Value, result.Output) // 33.75 total: 37.5
+```
+- The name `expronaut` runs the language of `Run`, and `Engines` lists all names.
+- `Value` is the last statement in JavaScript and what the script returns in Lua. `Output` is what it printed, also when there is an error.
+- Scripts get a copy of the variables, functions and structs can not be passed.
+- A script is stopped at the deadline of the context, or after 5 seconds when it has none.
+- Errors in a script have the code `script_failed`, and the `Line` when it is known.
+
+You can add a language of your own with a type that has the `Run` method of `Engine`.
+
+**Running code of strangers:** scripts have no access to files, the network or the system, but the memory they use is not limited, and a single call of a built-in function is not interrupted. A script that means harm can still stop your program. For a public website, run the scripts in a separate process with a memory limit.
+
 ## Ranges of cells
 `A1:B3` is the array of the variables `A1`, `B1`, `A2`, `B2`, `A3` and `B3`, for use in functions such as `sum`, `mean`, `median`, `min` and `max`. Cells that are not defined or `nil` are left out. A range has at most 100,000 cells.
 ```go

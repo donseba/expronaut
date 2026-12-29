@@ -33,10 +33,16 @@ const (
 	CodeNotEnoughValues ErrorCode = "not_enough_values" // a list has too few values, such as the mean of nothing
 	CodeNotBoolean      ErrorCode = "not_boolean"
 	CodeValueTooLarge   ErrorCode = "value_too_large" // Detail is the variable
+
+	// Errors of RunWith.
+	CodeUnknownEngine ErrorCode = "unknown_engine" // Detail is the name of the engine
+	CodeScriptTooLong ErrorCode = "script_too_long"
+	CodeTimeLimit     ErrorCode = "time_limit"
+	CodeScriptFailed  ErrorCode = "script_failed" // an error in a script of another language
 )
 
 // Error is an error in an expression. Use errors.As to get it from the error
-// returned by Evaluate or Run. Errors of custom functions are returned as they are,
+// returned by Evaluate, Run or RunWith. Errors of custom functions are returned as they are,
 // Run only adds the line to them.
 type Error struct {
 	Code   ErrorCode
