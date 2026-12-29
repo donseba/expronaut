@@ -438,14 +438,6 @@ func (n *FunctionCallNode) GoTemplate() string {
 
 type arrayType string
 
-const (
-	arrayTypeInt    arrayType = "int"
-	arrayTypeFloat  arrayType = "float"
-	arrayTypeString arrayType = "string"
-	arrayTypeTime   arrayType = "time"
-	arrayTypeAny    arrayType = "any"
-)
-
 type ArrayNode struct {
 	Elements []ASTNode
 	Type     arrayType

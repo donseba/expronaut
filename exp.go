@@ -19,6 +19,7 @@ func ToGoTemplate(comparison string) string {
 // A variable of type func(context.Context, ...any) (any, error) can be called as a
 // function, and goes before a registered function with the same name.
 func SetVariables(ctx context.Context, variables map[string]any) context.Context {
+	//lint:ignore SA1029 ContextKey is exported, so its type can not change
 	return context.WithValue(ctx, ContextKey, variables)
 }
 

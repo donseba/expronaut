@@ -1,6 +1,6 @@
 module github.com/donseba/expronaut/js
 
-go 1.26.0
+go 1.27.5
 
 require github.com/dop251/goja v0.0.0-20261229123615-bc4beeab621b
 
