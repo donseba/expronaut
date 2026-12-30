@@ -62,6 +62,15 @@ func TestValues(t *testing.T) {
 		{"import math, random\nrandom.seed(1)\nmath.sqrt(16) + random.randint(1, 1)", 5.0},
 		{"class A:\n    def __str__(self): return 'text'\nA()", "text"},
 		{"__name__", "__main__"},
+		{"[*ints, *list]", []any{1, 2, 3, 1, 2}},
+		{"{**order, 'total': 1_000}", map[string]any{"total": 1000, "lines": []any{1}}},
+		{"total: int = 3\ntotal", 3},
+		{"total: int = 3", nil},
+		{"(n := amount) + n", 6},
+		{"order | {'lines': 0}", map[string]any{"total": 5, "lines": 0}},
+		{"'order-12'.removeprefix('order-')", "12"},
+		{"import math\n[math.gcd(12, 18), math.isclose(0.1 + 0.2, 0.3)]", []any{6, true}},
+		{"for x, in [(1,)]: y = x\ny", 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.script, func(t *testing.T) {
