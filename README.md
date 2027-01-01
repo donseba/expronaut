@@ -404,7 +404,7 @@ You can add a language of your own with a type that has the `Run` method of `Eng
 **Running code of strangers:** scripts have no access to files, the network or the system, but the memory they use is not limited, other than about 256 MB in Python, and a single call of a built-in function is not interrupted. A script that means harm can still stop your program. For a public website, run the scripts in a separate process with a memory limit.
 
 ### Python
-Python is version 3.4 with much of what was added later, such as f-strings, `[*a, *b]`, `x: int = 5`, `:=` and dicts that keep their order. Scripts can import `math` and `random`. Not supported are, for example, `match`, `async` and classes that extend `list` or `dict`. An error of a Go function is a `RuntimeError` in the script.
+Python is version 3.4 with much of what was added later, such as f-strings, `[*a, *b]`, `x: int = 5`, `:=` and dicts that keep their order. Scripts can import `math` and `random`. Not supported are, for example, `match`, `async` and classes that extend `list` or `dict`. An error of a Go function is a `RuntimeError` in the script. A Go function gets keyword arguments as one map after the others: `block("lamp", light=5)` calls it with `"lamp"` and `map[string]any{"light": 5}`, the same as `block("lamp", {"light": 5})`.
 
 ## Ranges of cells
 `A1:B3` is the array of the variables `A1`, `B1`, `A2`, `B2`, `A3` and `B3`, for use in functions such as `sum`, `mean`, `median`, `min` and `max`. Cells that are not defined or `nil` are left out. A range has at most 100,000 cells.

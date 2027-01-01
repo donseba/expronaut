@@ -278,9 +278,10 @@ func (r *session) toPython(name string, value reflect.Value, depth int, size *in
 
 // toFunction returns a function that calls f with copies of the arguments. An error of
 // f is raised as a RuntimeError with its message, the script gets nothing else of it.
+// Keyword arguments are one map after the others: f(1, a=2) calls it with 1 and {a: 2}.
 func (r *session) toFunction(name string, f function) (py.Object, error) {
-	return py.NewMethod(name, func(_ py.Object, args py.Tuple) (py.Object, error) {
-		value, err := r.call(name, f, args)
+	return py.NewMethod(name, func(_ py.Object, args py.Tuple, named py.StringDict) (py.Object, error) {
+		value, err := r.call(name, f, args, named)
 		if err != nil {
 			r.failure, r.raised = err, py.ExceptionNewf(py.RuntimeError, "%s", err)
 			return nil, r.raised
@@ -289,14 +290,24 @@ func (r *session) toFunction(name string, f function) (py.Object, error) {
 	}, 0, "")
 }
 
-func (r *session) call(name string, f function, args py.Tuple) (py.Object, error) {
+func (r *session) call(name string, f function, args py.Tuple, named py.StringDict) (py.Object, error) {
 	size := maxValues
-	given := make([]any, len(args))
+	given := make([]any, len(args), len(args)+1)
 	for i, arg := range args {
 		var err error
 		if given[i], err = toGo(arg, 0, &size); err != nil {
 			return nil, fmt.Errorf("argument %d can not be used: %w", i+1, err)
 		}
+	}
+	if len(named) > 0 {
+		fields := make(map[string]any, len(named))
+		for key, arg := range named {
+			var err error
+			if fields[key], err = toGo(arg, 0, &size); err != nil {
+				return nil, fmt.Errorf("argument %s can not be used: %w", key, err)
+			}
+		}
+		given = append(given, fields)
 	}
 
 	result, err := callGo(r.ctx, f, given)

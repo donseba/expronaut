@@ -220,6 +220,11 @@ func TestFunctions(t *testing.T) {
 		{"tools['two']() + tools['two']()", 4, nil},
 		{"m = ''\ntry:\n    find()\nexcept RuntimeError as e:\n    m = str(e)\nm", "not found", []any{}},
 		{"[find(x)['name'] for x in (1,)][0]", "Ann", []any{1}},
+		{"find(1, size=[2, 3], color='red')['name']", "Ann", []any{1, map[string]any{"size": []any{2, 3}, "color": "red"}}},
+		{"find(1, {'a': 2}, b=3)['name']", "Ann", []any{1, map[string]any{"a": 2}, map[string]any{"b": 3}}},
+		{"find(1, **{'a': 2})['name']", "Ann", []any{1, map[string]any{"a": 2}}},
+		{"find(x=1)['name']", "Ann", []any{map[string]any{"x": 1}}},
+		{"find(1, **{})['name']", "Ann", []any{1}},
 		{"list(map(find, [1]))[0]['name']", "Ann", []any{1}},
 		{"n = 0\nfor i in range(1000): n += tools['two']()\nn", 2000, nil},
 	}
@@ -247,7 +252,7 @@ func TestFunctionErrors(t *testing.T) {
 		{"\na = panics()", "function failed: oops %d", 2, nil},
 		{"\na = broken()", "result can not be used: type struct {} is not supported", 2, nil},
 		{"a = []\na.append(a)\nb = find(1, a)", "argument 2 can not be used", 3, nil},
-		{"\nfind(x=1)", "keyword arguments", 2, nil},
+		{"a = []\na.append(a)\nb = find(1, x=a)", "argument x can not be used", 3, nil},
 		{"a = wait()", "deadline", 0, context.DeadlineExceeded},
 		{"while True:\n    try: wait()\n    except: pass", "deadline", 0, nil},
 	}
